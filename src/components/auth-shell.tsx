@@ -1,24 +1,21 @@
 import type { ReactNode } from 'react';
 import { Brand } from '@/components/brand';
-import { AmbientShirt } from '@/components/shirt/ambient-shirt';
+import { Backdrop, ShirtSlot } from '@/components/shirt/stage-host';
 import { getSetting } from '@/server/settings';
 
 export async function AuthShell({ title, intro, children }: { title: string; intro?: string; children: ReactNode }) {
   const [event, branding] = await Promise.all([getSetting('event'), getSetting('branding')]);
   return (
-    <main className="mx-auto grid min-h-dvh max-w-6xl items-center gap-x-12 gap-y-6 px-5 py-8 lg:grid-cols-[1fr_26rem]">
-      <section className="lg:self-stretch lg:py-6">
-        <Brand hasLogo={branding.portalLogoId} className="h-9" />
-        <div className="mt-8 lg:mt-14">
-          <p className="max-w-xl font-display text-[clamp(2.1rem,1.3rem+3.2vw,3.6rem)] font-bold leading-[1.04] tracking-[-0.025em]">{event.welcomeHeading}</p>
-          <p className="mt-4 max-w-md text-muted">{event.welcomeBody}</p>
-        </div>
-        <div className="relative mt-4 hidden h-[26rem] lg:block">
-          <AmbientShirt />
-        </div>
+    <main className="mx-auto grid min-h-dvh max-w-7xl gap-x-14 px-5 py-6 sm:px-8 lg:grid-cols-[minmax(0,1.2fr)_26rem] lg:grid-rows-[auto_1fr] lg:py-9">
+      <Backdrop logo={branding.portalLogoId} />
+      <div className="lg:col-span-2"><Brand hasLogo={branding.portalLogoId} className="h-8" /></div>
+      <section className="flex min-w-0 flex-col max-lg:text-center lg:min-h-0">
+        <p className="poster words-in order-2 text-[clamp(2.8rem,min(12.5vw,12svh),4.5rem)] lg:order-none lg:mt-8 lg:text-[clamp(4rem,min(7vw,13svh),7.5rem)]">{event.welcomeHeading}</p>
+        <p className="rise order-3 mx-auto mt-3 max-w-md text-muted max-lg:hidden lg:mx-0 lg:mt-4">{event.welcomeBody}</p>
+        <ShirtSlot words={event.welcomeHeading} className="order-1 h-[27svh] min-h-44 lg:order-none lg:mt-2 lg:h-auto lg:min-h-80 lg:flex-1" />
       </section>
-      <section className="glass p-6 sm:p-8">
-        <h1 className="!text-2xl">{title}</h1>
+      <section className="glass rise mx-auto mt-6 w-full max-w-md self-center p-6 sm:p-8 lg:mt-0">
+        <h1 className="!text-[1.75rem]">{title}</h1>
         {intro && <p className="mt-1.5 text-muted">{intro}</p>}
         <div className="mt-6">{children}</div>
       </section>

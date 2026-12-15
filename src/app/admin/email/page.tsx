@@ -7,6 +7,7 @@ import { formatWhen } from '@/lib/dates';
 import { TEMPLATES, type TemplateKey } from '@/lib/email-templates';
 import { db } from '@/server/db';
 import { getTemplate, mailMode } from '@/server/email';
+import { emailLogo } from '@/server/email-images';
 import { requireAdmin } from '@/server/session';
 import { getSetting } from '@/server/settings';
 
@@ -24,6 +25,8 @@ export default async function EmailPage({ searchParams }: { searchParams: Promis
   ]);
   const { passwordEnc, eventEmailsEnabled, ...form } = smtp;
   const mode = mailMode(smtp);
+  const asset = await emailLogo();
+  const logo = asset && { ...asset, src: `/api/logo?v=${asset.id}` };
   return (
     <>
       <PageHead title="Email & Templates">Sign-in and registration codes always send, even when event notifications are off.</PageHead>
@@ -32,7 +35,7 @@ export default async function EmailPage({ searchParams }: { searchParams: Promis
       {mode === 'environment' && <div className="mb-6"><Notice tone="accent" title="Using the server’s environment settings"><p className="text-muted">Saving a host and From address here replaces them.</p></Notice></div>}
       <div className="grid items-start gap-6 xl:grid-cols-[25rem_minmax(0,1fr)]">
         <SmtpPanel initial={form} hasPassword={!!passwordEnc} eventsOn={eventEmailsEnabled} testTo={me.email} />
-        <TemplatePanel templates={templates} theme={{ background: event.background, accent: event.accent }} eventTitle={event.title} />
+        <TemplatePanel templates={templates} theme={{ background: event.background, accent: event.accent }} eventTitle={event.title} logo={logo} />
       </div>
       <section id="log" className="mt-9 scroll-mt-6">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">

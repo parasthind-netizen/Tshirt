@@ -2,7 +2,7 @@
 
 @theme inline {
   --font-sans: var(--font-body), 'Segoe UI', sans-serif;
-  --font-display: var(--font-display-face), var(--font-body), sans-serif;
+  --font-display: var(--font-body), 'Segoe UI', sans-serif;
   --color-bg: var(--bg);
   --color-ink: var(--ink);
   --color-muted: var(--muted);
@@ -35,8 +35,8 @@
       radial-gradient(60rem 34rem at 50% -12rem, color-mix(in srgb, var(--accent) 26%, transparent), transparent 70%),
       linear-gradient(to bottom, transparent 40%, color-mix(in srgb, black 30%, transparent));
   }
-  h1, h2, h3 { font-family: var(--font-display); line-height: 1.15; font-weight: 650; text-wrap: balance; }
-  h1 { font-size: clamp(1.75rem, 1.4rem + 1.5vw, 2.5rem); letter-spacing: -0.015em; }
+  h1, h2, h3 { font-family: var(--font-display); line-height: 1.15; font-weight: 750; letter-spacing: -0.012em; text-wrap: balance; }
+  h1 { font-size: clamp(1.75rem, 1.4rem + 1.5vw, 2.5rem); letter-spacing: -0.025em; font-weight: 800; }
   h2 { font-size: 1.25rem; }
   h3 { font-size: 1.05rem; }
   p { text-wrap: pretty; }
@@ -48,7 +48,8 @@
 }
 
 @layer components {
-  .glass { background: var(--glass); border: 1px solid var(--line); border-radius: 18px; backdrop-filter: blur(18px) saturate(1.2); -webkit-backdrop-filter: blur(18px) saturate(1.2); }
+  /* Write only the standard property: the build adds the prefix, and drops both if given both. */
+  .glass { background: var(--glass); border: 1px solid var(--line); border-radius: 18px; backdrop-filter: blur(18px) saturate(1.2); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 24px 60px -36px rgb(0 0 0 / 0.8); }
   .btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 2.75rem; padding: 0.5rem 1.1rem; border-radius: 11px; font-weight: 600; font-size: 0.95rem; white-space: nowrap; border: 1px solid transparent; transition: background-color 0.15s, border-color 0.15s, transform 0.1s; }
   .btn:active:not(:disabled) { transform: translateY(1px); }
   .btn:disabled { opacity: 0.5; }
@@ -101,8 +102,70 @@
 @media (prefers-reduced-motion: no-preference) {
   .rise { animation: rise 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
   .pulse-ring { animation: pulse-ring 2.2s ease-out infinite; }
-  html { scroll-behavior: smooth; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
 }
+
+/* ───────── Employee pages ───────── */
+
+.stage { position: fixed; inset: 0 0 auto; height: 100lvh; z-index: -1; pointer-events: none; animation: stage-in 1.4s ease-out both; }
+@keyframes stage-in { from { opacity: 0; } }
+
+@layer components {
+  /* Set in the face the shirts are printed in. */
+  .poster { font-family: var(--font-print), Impact, sans-serif; font-weight: 400; font-synthesis: none; text-transform: uppercase; letter-spacing: 0.004em; line-height: 1; text-wrap: balance; }
+  .pill-bar { display: flex; align-items: center; border-radius: 999px; padding: 0.3rem; background: color-mix(in srgb, var(--bg) 62%, transparent); border: 1px solid var(--line); backdrop-filter: blur(20px) saturate(1.3); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.09), 0 16px 40px -18px rgb(0 0 0 / 0.8); }
+  .pill-bar .btn { border-radius: 999px; border-color: transparent; background: transparent; }
+  .pill-bar .btn:hover:not(:disabled) { background: var(--glass-strong); }
+  .btn-hero { min-height: 3.5rem; padding: 0.75rem 1.75rem; border-radius: 999px; font-size: 1.075rem; font-weight: 700; }
+  .btn-primary.btn-hero { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5), 0 18px 44px -14px color-mix(in srgb, var(--accent) 65%, transparent); }
+}
+
+/* On phones the menu sits under the thumb, and messages appear above it. */
+:root:has(.dock) { --dock: 0px; }
+@media (max-width: 767.98px) {
+  :root:has(.dock) { --dock: calc(4.9rem + env(safe-area-inset-bottom)); }
+}
+
+/* While the welcome screen is open, only the shirt shows behind it. */
+[data-welcome] .portal-shell { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .portal-shell { transition: opacity 0.7s ease 0.1s; }
+  [data-welcome] .portal-shell { transition: none; }
+}
+
+/* Smooth wheel scrolling moves the page itself, so the browser must not ease it a second time. */
+html.lenis { height: auto; }
+.lenis.lenis-smooth { scroll-behavior: auto !important; }
+.lenis.lenis-stopped { overflow: clip; }
+
+/* ── The team circle, seen at an angle ── */
+@property --turn { syntax: '<angle>'; inherits: true; initial-value: 0deg; }
+.orbit { --tilt: 0.8; position: relative; width: 100%; aspect-ratio: 1; container-type: size; }
+@media (min-width: 640px) { .orbit { --tilt: 0.54; aspect-ratio: 10 / 7.4; } }
+.orbit-plane { position: absolute; left: 10cqw; width: 80cqw; height: 80cqw; top: calc(50% - 40cqw); transform: scaleY(var(--tilt)) rotate(var(--turn)); }
+.orbit-node {
+  --at: calc(var(--a) + var(--turn));
+  position: absolute; left: 50%; top: 50%; z-index: calc(50 + 40 * sin(var(--at)));
+  translate: calc(-50% + cos(var(--at)) * 40cqw) calc(-50% + sin(var(--at)) * 40cqw * var(--tilt));
+  scale: calc(0.92 + 0.2 * sin(var(--at)));
+}
+@keyframes comet { to { stroke-dashoffset: -100; } }
+.comet { animation: comet 5s linear infinite; }
+
+/* ── Movement tied to scrolling. Browsers without it show the finished state. ── */
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .orbit { animation: orbit-in linear both; animation-timeline: view(); animation-range: entry 0% cover 48%; }
+    .from-left { animation: from-left linear both; animation-timeline: view(); animation-range: entry 0% cover 34%; }
+    .lift { animation: lift linear both; animation-timeline: view(); animation-range: entry 0% cover 30%; }
+    .drift { animation: drift linear both; animation-timeline: scroll(root); animation-range: 0 80vh; }
+  }
+  .words-in { animation: words-in 0.9s cubic-bezier(0.16, 0.9, 0.2, 1) both; }
+}
+@keyframes orbit-in { from { --turn: -200deg; } }
+@keyframes from-left { from { opacity: 0.12; transform: translateX(-14%); } }
+@keyframes lift { from { opacity: 0.12; transform: translateY(4rem); } }
+@keyframes drift { to { opacity: 0; transform: translateY(-5rem); } }
+@keyframes words-in { from { opacity: 0; transform: translateY(0.45em) rotate(1.2deg); clip-path: inset(0 0 100% 0); } to { clip-path: inset(-20% -5% -20% -5%); } }

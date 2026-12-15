@@ -87,6 +87,8 @@ Set print size and logos before approving designs. Approved artwork is frozen, s
 ## How it behaves
 
 - **One turn at a time.** A database index allows only one open turn per chain, and each submission locks the chain. Reopening an earlier turn pauses the open one, which then gets a fresh deadline.
+- **One 3D shirt.** The employee pages share a single 3D scene. Pages mark where the shirt should be and it moves there. Slow computers get a lower resolution, then a still shirt. People who ask for less motion get a still shirt, and devices without 3D get pictures.
+- **Email pictures.** The logo from Branding & Music and the shirt pictures travel inside each email, so they show even when the site is private. With event colours other than the standard navy and ice blue, emails use a plain header instead of the stock banner.
 - **Frozen artwork.** Each design revision stores its own outlined vector sheets. Cards, the confirmation, the 3D texture and vendor files are all made from those same files.
 - **Default designs.** Changes apply to new designs, and to unapproved drafts if you choose Apply. Approved, released and ordered artwork never changes by itself.
 - **Shirt types.** The type is recorded on the order and vendor sheet. Pictures and the 3D reveal always show a round-neck shirt.
@@ -101,9 +103,9 @@ Set print size and logos before approving designs. Approved artwork is frozen, s
 |---|---|
 | `src/server/` | Event rules: auth, roster, chains, designs, orders, exports, email |
 | `src/server/art/` | Artwork layouts, print renderer, mockups |
-| `src/components/shirt/` | 3D shirt and reveal |
+| `src/components/shirt/` | The shared 3D shirt, and the reveal |
 | `src/app/` | Employee portal, admin dashboard, protected file routes |
 | `worker/` | Background jobs |
-| `scripts/build-shirt-mesh.ts` | Generates the shirt model. Run `npm run build:shirt` after changing it |
+| `scripts/build-shirt-mesh.ts` | Generates the shirt model. Run `npm run build:shirt` after changing it, then `npm run build:email-art` |
 
 Bundled fonts use the SIL Open Font License; see `assets/fonts`.

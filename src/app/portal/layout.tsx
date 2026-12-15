@@ -1,9 +1,12 @@
+import { House, PenLine, Settings2, Shirt } from 'lucide-react';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { Brand } from '@/components/brand';
-import { NavLink } from '@/components/nav-link';
+import { DockLink } from '@/components/portal/dock-link';
 import { MusicControls, MusicProvider } from '@/components/portal/music';
+import { SmoothScroll } from '@/components/portal/smooth-scroll';
 import { Welcome } from '@/components/portal/welcome';
+import { Backdrop } from '@/components/shirt/stage-host';
 import { SignOut } from '@/components/sign-out';
 import { requireEmployee } from '@/server/session';
 import { getSetting } from '@/server/settings';
@@ -14,18 +17,24 @@ export default async function PortalLayout({ children }: { children: ReactNode }
   const config = music.enabled && music.assetId ? { src: `/api/music?v=${music.assetId}`, volume: music.volume, playOn: music.playOn } : null;
   return (
     <MusicProvider config={config}>
-      <a href="#main" className="btn btn-primary sr-only !absolute left-4 top-4 z-50 focus:not-sr-only">Skip to content</a>
-      <header className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-3 px-5 pt-5">
-        <Link href="/portal" aria-label="Event home"><Brand hasLogo={branding.portalLogoId} /></Link>
-        <nav aria-label="Main" className="order-last flex w-full gap-1 overflow-x-auto md:order-none md:w-auto">
-          <NavLink href="/portal" exact>Home</NavLink>
-          <NavLink href="/portal/feedback">Feedback</NavLink>
-          <NavLink href="/portal/designs">My T-shirt</NavLink>
-          {user.role === 'ADMIN' && <NavLink href="/admin">Admin</NavLink>}
+      <Backdrop logo={branding.portalLogoId} />
+      <SmoothScroll />
+      <div className="portal-shell">
+        <a href="#main" className="btn btn-primary sr-only !fixed left-4 top-4 z-50 focus:not-sr-only">Skip to content</a>
+        <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-center justify-between gap-3 px-4 pt-4 sm:px-6 [&>*]:pointer-events-auto">
+          <Link href="/portal" aria-label="Event home" className="pill-bar h-13 max-w-[45vw] !px-5"><Brand hasLogo={branding.portalLogoId} className="h-6" /></Link>
+          <div className="pill-bar h-13 gap-1"><MusicControls /><SignOut compact /></div>
+        </header>
+        <nav aria-label="Main" className="dock fixed inset-x-0 bottom-0 z-30 flex justify-center px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:bottom-auto md:top-4 md:pb-0 md:[pointer-events:none]">
+          <div className="pill-bar pointer-events-auto h-16 w-full max-w-md gap-1 md:h-13 md:w-auto md:max-w-none">
+            <DockLink href="/portal" exact icon={<House aria-hidden />}>Home</DockLink>
+            <DockLink href="/portal/feedback" icon={<PenLine aria-hidden />}>Feedback</DockLink>
+            <DockLink href="/portal/designs" also="/portal/reveal" icon={<Shirt aria-hidden />}>My T-shirt</DockLink>
+            {user.role === 'ADMIN' && <DockLink href="/admin" icon={<Settings2 aria-hidden />}>Admin</DockLink>}
+          </div>
         </nav>
-        <div className="ml-auto flex items-center gap-2"><MusicControls /><SignOut compact /></div>
-      </header>
-      <main id="main" className="mx-auto max-w-6xl px-5 pb-24 pt-8 sm:pt-12">{children}</main>
+        <main id="main" className="mx-auto max-w-7xl px-5 pb-36 pt-24 sm:px-8 md:pb-24">{children}</main>
+      </div>
       <Welcome title={event.title} heading={event.welcomeHeading} body={event.welcomeBody} name={user.name.split(' ')[0]} />
     </MusicProvider>
   );

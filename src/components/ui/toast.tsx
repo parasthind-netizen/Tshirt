@@ -25,7 +25,7 @@ export function Toaster() {
     };
   }, []);
   return (
-    <div className="pointer-events-none fixed inset-x-4 bottom-4 z-[100] flex flex-col items-center gap-2 sm:items-end" role="status" aria-live="polite">
+    <div style={{ bottom: 'calc(1rem + var(--dock, 0px))' }} className="pointer-events-none fixed inset-x-4 z-[100] flex flex-col items-center gap-2 sm:items-end" role="status" aria-live="polite">
       {items.map((t) => (
         <div key={t.id} className="rise pointer-events-auto flex max-w-md items-start gap-3 rounded-xl border border-line px-4 py-3 shadow-2xl" style={{ background: 'var(--solid)' }}>
           {t.kind === 'ok' ? <CircleCheck className="mt-0.5 size-5 shrink-0 text-ok" aria-hidden /> : <CircleAlert className="mt-0.5 size-5 shrink-0 text-bad" aria-hidden />}

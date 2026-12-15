@@ -74,14 +74,14 @@ export async function submitSelection(user: { id: string; name: string; employee
       const [{ n }] = await tx.$queryRaw<{ n: bigint }[]>`SELECT nextval(pg_get_serial_sequence('"ShirtOrder"', 'number')) AS n`;
       order = await tx.shirtOrder.create({ data: { number: Number(n), reference: `TS-${String(n).padStart(4, '0')}`, employeeId: user.employeeId } });
     }
-    await tx.orderRevision.create({ data: { orderId: order.id, number: order.currentRevision, ...choice } });
+    const revision = await tx.orderRevision.create({ data: { orderId: order.id, number: order.currentRevision, ...choice } });
     await tx.designSet.update({ where: { id: set.id }, data: { selectionReopened: false } });
     const summary = (r: typeof choice) => ({ design: r.designSlot, type: r.shirtType, size: r.size, colour: r.colourName });
     await log(tx, actor, {
       action: existing ? 'order.changed' : 'order.submitted', summary: `${existing ? 'Changed their shirt to' : 'Chose'} ${describe(choice)} (${order.reference})`, employeeId: user.employeeId, entity: ['ShirtOrder', order.id],
       before: previous && { design: previous.designSlot, type: previous.shirtType, size: previous.size, colour: previous.colourName }, after: summary(choice),
     });
-    await queueEmail(tx, 'shirt_submitted', { key: `shirt-submitted:${order.id}:${order.currentRevision}`, employeeId: user.employeeId, vars: { order_reference: order.reference, shirt_summary: describe(choice) } });
+    await queueEmail(tx, 'shirt_submitted', { key: `shirt-submitted:${order.id}:${order.currentRevision}`, employeeId: user.employeeId, vars: { order_reference: order.reference, shirt_summary: describe(choice) }, shirts: `order_${revision.id}` });
     return { reference: order.reference };
   });
 }

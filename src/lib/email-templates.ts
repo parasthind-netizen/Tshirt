@@ -8,7 +8,9 @@ export type Variable = keyof typeof VARIABLES;
 const COMMON: Variable[] = ['first_name', 'event_title', 'site_url'];
 const turn: Variable[] = [...COMMON, 'team_name', 'recipient_name', 'feedback_deadline'];
 
-type Template = { label: string; when: string; variables: Variable[]; locked?: boolean; subject: string; body: string };
+/** Photographs of the 3D shirt in public/email. */
+export type Banner = 'welcome' | 'turn' | 'circle' | 'designs' | 'order';
+type Template = { label: string; when: string; variables: Variable[]; locked?: boolean; banner?: Banner; subject: string; body: string };
 
 const defineTemplates = <K extends string>(templates: Record<K, Template>) => templates;
 
@@ -26,42 +28,42 @@ export const TEMPLATES = defineTemplates({
   registration_confirmed: {
     label: 'Registration confirmed', when: 'Registration is complete', variables: [...COMMON, 'team_name'],
     subject: 'You’re in: {{event_title}}',
-    body: 'Hi {{first_name}},\n\nYou’re registered. We’ll email you when it’s your turn to give feedback, and again when your T-shirt designs are ready.\n\n[See your event page]({{site_url}}/portal)',
+    banner: 'welcome', body: '# You’re in\n\nHi {{first_name}},\n\nYou’re registered. We’ll email you when it’s your turn to give feedback, and again when your T-shirt designs are ready.\n\n[See your event page]({{site_url}}/portal)',
   },
   turn_opened: {
     label: 'Turn opened', when: 'A feedback turn opens', variables: turn,
     subject: 'Your turn: give feedback to {{recipient_name}}',
-    body: 'Hi {{first_name}},\n\nIt’s your turn in the {{team_name}} chain. Write your feedback for **{{recipient_name}}** by **{{feedback_deadline}}**. It takes a few minutes, and your words may end up on their T-shirt.\n\n[Write feedback]({{site_url}}/portal/feedback)',
+    banner: 'turn', body: '# It’s your turn\n\nHi {{first_name}},\n\nThe {{team_name}} chain has reached you. Write your feedback for **{{recipient_name}}** by **{{feedback_deadline}}**. It takes a few minutes, and your words may end up on their T-shirt.\n\n[Write feedback]({{site_url}}/portal/feedback)',
   },
   feedback_reminder: {
     label: 'Feedback reminder', when: 'Before the turn deadline', variables: turn,
     subject: 'Reminder: {{recipient_name}} is waiting for your feedback',
-    body: 'Hi {{first_name}},\n\nYour feedback for **{{recipient_name}}** is due by **{{feedback_deadline}}**. The rest of {{team_name}} moves on once you submit.\n\n[Write feedback]({{site_url}}/portal/feedback)',
+    banner: 'turn', body: '# {{recipient_name}} is waiting\n\nHi {{first_name}},\n\nYour feedback for **{{recipient_name}}** is due by **{{feedback_deadline}}**. The rest of {{team_name}} moves on once you submit.\n\n[Write feedback]({{site_url}}/portal/feedback)',
   },
   overdue_admin: {
     label: 'Overdue alert to admins', when: 'A turn passes its deadline', variables: [...turn, 'employee_name'],
     subject: 'Overdue: {{employee_name}} in {{team_name}}',
-    body: 'Hi {{first_name}},\n\n**{{employee_name}}** has not submitted feedback for **{{recipient_name}}**. The deadline was {{feedback_deadline}}, and the {{team_name}} chain is paused until it is resolved.\n\n[Open feedback chains]({{site_url}}/admin/chains)',
+    body: '# Feedback is overdue\n\nHi {{first_name}},\n\n**{{employee_name}}** has not submitted feedback for **{{recipient_name}}**. The deadline was {{feedback_deadline}}, and the {{team_name}} chain is paused until it is resolved.\n\n[Open feedback chains]({{site_url}}/admin/chains)',
   },
   chain_complete: {
     label: 'Chain complete', when: 'Every member has submitted', variables: [...COMMON, 'team_name'],
     subject: '{{team_name}} finished the feedback chain',
-    body: 'Hi {{first_name}},\n\nEveryone in {{team_name}} has given and received feedback. We’re turning the words written about you into three T-shirt designs and will email you when they’re ready.',
+    banner: 'circle', body: '# Circle complete\n\nHi {{first_name}},\n\nEveryone in {{team_name}} has given and received feedback. We’re turning the words written about you into three T-shirt designs and will email you when they’re ready.',
   },
   designs_ready: {
     label: 'Three designs ready', when: 'An admin releases designs', variables: [...COMMON, 'selection_deadline'],
     subject: 'Your three T-shirt designs are ready',
-    body: 'Hi {{first_name}},\n\nThree designs, made from what a teammate wrote about you. Pick one, then choose your size and colour by **{{selection_deadline}}**.\n\n[Choose my T-shirt]({{site_url}}/portal/designs)',
+    banner: 'designs', body: '# Your designs are ready\n\nHi {{first_name}},\n\nThree designs, made from what a teammate wrote about you. Pick one, then choose your size and colour by **{{selection_deadline}}**.\n\n[Choose my T-shirt]({{site_url}}/portal/designs)',
   },
   selection_reminder: {
     label: 'Shirt selection reminder', when: 'Before the selection deadline', variables: [...COMMON, 'selection_deadline'],
     subject: 'Choose your T-shirt by {{selection_deadline}}',
-    body: 'Hi {{first_name}},\n\nYou haven’t chosen a T-shirt yet. Orders close at **{{selection_deadline}}**.\n\n[Choose my T-shirt]({{site_url}}/portal/designs)',
+    banner: 'designs', body: '# Pick your shirt\n\nHi {{first_name}},\n\nYou haven’t chosen a T-shirt yet. Orders close at **{{selection_deadline}}**.\n\n[Choose my T-shirt]({{site_url}}/portal/designs)',
   },
   shirt_submitted: {
     label: 'Shirt submitted', when: 'An employee submits for printing', variables: [...COMMON, 'selection_deadline', 'order_reference', 'shirt_summary'],
     subject: 'T-shirt order {{order_reference}} received',
-    body: 'Hi {{first_name}},\n\nWe have your order: **{{shirt_summary}}**. Selections close at {{selection_deadline}}.\n\n[Watch the reveal]({{site_url}}/portal/reveal)',
+    banner: 'order', body: '# Great pick\n\nHi {{first_name}},\n\nWe have your order: **{{shirt_summary}}**. Selections close at {{selection_deadline}}.\n\n[Watch the reveal]({{site_url}}/portal/reveal)',
   },
 });
 export type TemplateKey = keyof typeof TEMPLATES;
@@ -83,25 +85,68 @@ export type Vars = Partial<Record<Variable, string>>;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const fillIn = (text: string, vars: Vars) => text.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k: Variable) => vars[k] ?? '');
 
-/** Body markup: blank line = paragraph, "# " = large line, **bold**, and [label](link) alone on a line = button. */
-export function renderEmail(template: { subject: string; body: string }, vars: Vars, theme = { background: '#071426', accent: '#a9dcff' }) {
+export type EmailImages = {
+  /** The logo from Branding & Music, with its real proportions. */
+  logo?: { src: string; width: number; height: number } | null;
+  banner?: { src: string; alt: string } | null;
+};
+type Theme = { background: string; accent: string };
+const DEFAULT_THEME: Theme = { background: '#071426', accent: '#a9dcff' };
+/** The banners are photographed on the standard navy. With other event colours a plain header looks better. */
+export const bannersFit = (theme: Theme) => theme.background.toLowerCase() === DEFAULT_THEME.background && theme.accent.toLowerCase() === DEFAULT_THEME.accent;
+
+const SANS = "Figtree,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+const POSTER = "Anton,Impact,Haettenschweiler,'Arial Narrow Bold','Arial Black',sans-serif";
+
+/**
+ * Body markup: blank line = paragraph, **bold**, and [label](link) alone on a line = button.
+ * "# " on the first line = the big title under the banner; anywhere else = a large panel, used for codes.
+ * Built from tables and inline styles because that is what mail apps reliably draw.
+ */
+export function renderEmail(template: { subject: string; body: string }, vars: Vars, theme: Theme = DEFAULT_THEME, images: EmailImages = {}) {
   const subject = fillIn(template.subject, vars).replace(/[\r\n]+/g, ' ').trim();
   const body = fillIn(template.body, vars);
   const safeLink = (url: string) => (/^https?:\/\//i.test(url) ? esc(url) : '#');
   const inline = (raw: string) =>
     raw.split(/(\[[^\]]+\]\([^)\s]+\)|\*\*[^*]+\*\*)/).map((part) => {
       const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(part);
-      if (link) return `<a href="${safeLink(link[2])}" style="color:#1f6fb5">${esc(link[1])}</a>`;
+      if (link) return `<a href="${safeLink(link[2])}" style="color:#1463a8;font-weight:600">${esc(link[1])}</a>`;
       const bold = /^\*\*([^*]+)\*\*$/.exec(part);
-      return bold ? `<strong>${esc(bold[1])}</strong>` : esc(part);
+      return bold ? `<strong style="color:${theme.background}">${esc(bold[1])}</strong>` : esc(part);
     }).join('').replace(/\n/g, '<br>');
-  const blocks = body.split(/\n{2,}/).map((b) => b.trim()).filter(Boolean).map((b) => {
+  const plain = (b: string) => b.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '$1: $2').replace(/\*\*/g, '').replace(/^# /gm, '');
+
+  const parts = body.split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
+  const title = parts[0]?.startsWith('# ') ? parts.shift()!.slice(2) : null;
+  const blocks = parts.map((b) => {
     const button = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(b);
-    if (button) return `<p style="margin:28px 0"><a href="${safeLink(button[2])}" style="display:inline-block;background:${theme.background};color:#ffffff;text-decoration:none;font-weight:600;padding:13px 22px;border-radius:10px">${esc(button[1])}</a></p>`;
-    if (b.startsWith('# ')) return `<p style="margin:24px 0;font-size:34px;line-height:1.2;font-weight:700;letter-spacing:3px;color:${theme.background}">${inline(b.slice(2))}</p>`;
+    if (button) {
+      return `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:28px 0 10px"><tr><td bgcolor="${theme.background}" style="border-radius:999px;background:${theme.background}"><a href="${safeLink(button[2])}" style="display:inline-block;padding:16px 32px;font-family:${SANS};font-size:17px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:999px">${esc(button[1])}&nbsp;&nbsp;&rarr;</a></td></tr></table>`;
+    }
+    if (b.startsWith('# ')) {
+      return `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:22px 0"><tr><td align="center" bgcolor="#e8f3fc" style="background:#e8f3fc;border-radius:18px;padding:26px 12px;font-family:${SANS};font-size:42px;line-height:1.1;font-weight:800;letter-spacing:9px;color:${theme.background}">${inline(b.slice(2))}</td></tr></table>`;
+    }
     return `<p style="margin:0 0 16px">${inline(b)}</p>`;
   }).join('');
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${esc(subject)}</title></head><body style="margin:0;background:#e9f0f7;padding:24px 12px;font-family:'Segoe UI',Helvetica,Arial,sans-serif;font-size:16px;line-height:1.6;color:#1a2b40"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center"><table role="presentation" width="100%" style="max-width:560px;background:#ffffff;border-radius:14px;overflow:hidden" cellspacing="0" cellpadding="0"><tr><td style="background:${theme.background};color:#ffffff;padding:20px 28px;font-weight:600;border-bottom:4px solid ${theme.accent}">${esc(vars.event_title ?? '')}</td></tr><tr><td style="padding:28px">${blocks}</td></tr></table></td></tr></table></body></html>`;
-  const text = body.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '$1: $2').replace(/\*\*/g, '').replace(/^# /gm, '');
-  return { subject, html, text };
+
+  const { logo, banner } = images;
+  const shrink = logo ? Math.min(1, 44 / logo.height, 220 / logo.width) : 1;
+  const mark = logo
+    ? `<img src="${esc(logo.src)}" width="${Math.round(logo.width * shrink)}" height="${Math.round(logo.height * shrink)}" alt="Techsara" style="display:block;border:0;color:#ffffff;font-family:${SANS};font-size:20px;font-weight:800">`
+    : `<span style="font-family:${SANS};font-size:22px;font-weight:800;color:#ffffff">Techsara</span>`;
+  const preheader = plain(parts.find((b) => !/^(hi|hello|dear)\b/i.test(b)) ?? '').replace(/\s+/g, ' ').slice(0, 140);
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${esc(subject)}</title>
+<style>@media (max-width:480px){.pad{padding-left:24px!important;padding-right:24px!important}.title{font-size:38px!important}}</style></head>
+<body style="margin:0;padding:0;background:#dbe7f2">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0">${esc(preheader)}</div>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#dbe7f2" style="background:#dbe7f2"><tr><td align="center" style="padding:28px 12px">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;border-radius:26px;overflow:hidden;background:#ffffff">
+<tr><td class="pad" bgcolor="${theme.background}" style="background:${theme.background};padding:26px 40px 22px">${mark}</td></tr>
+${banner ? `<tr><td bgcolor="${theme.background}" style="background:${theme.background};font-size:0;line-height:0"><img src="${esc(banner.src)}" width="600" alt="${esc(banner.alt)}" style="display:block;width:100%;max-width:600px;height:auto;border:0;color:#ffffff;font-family:${SANS};font-size:16px;line-height:1.4"></td></tr>` : ''}
+${title ? `<tr><td class="pad" bgcolor="${theme.background}" style="background:${theme.background};padding:${banner ? 26 : 10}px 40px 36px"><h1 class="title" style="margin:0;font-family:${POSTER};font-size:52px;line-height:1.06;font-weight:400;letter-spacing:0.5px;text-transform:uppercase;color:#ffffff">${inline(title).replaceAll(`color:${theme.background}`, 'color:#ffffff')}</h1></td></tr>` : ''}
+<tr><td bgcolor="${theme.accent}" style="background:${theme.accent};height:6px;font-size:0;line-height:0">&nbsp;</td></tr>
+<tr><td class="pad" style="padding:34px 40px 30px;font-family:${SANS};font-size:17px;line-height:1.6;color:#33475c">${blocks}</td></tr>
+<tr><td class="pad" style="padding:0 40px 34px;font-family:${SANS};font-size:13px;line-height:1.55;color:#5d7186"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td style="border-top:1px solid #dbe7f2;padding-top:18px"><strong style="color:#33475c">${esc(vars.event_title ?? '')}</strong><br>Sent automatically to people taking part in the event.</td></tr></table></td></tr>
+</table></td></tr></table></body></html>`;
+  return { subject, html, text: [title, ...parts].filter((x): x is string => !!x).map(plain).join('\n\n') };
 }

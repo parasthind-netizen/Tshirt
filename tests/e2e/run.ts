@@ -89,7 +89,7 @@ const loaded = (page: Page, selector: string, count: number) =>
 
 try {
   await until('web server', () => fetch(`${BASE}/api/health`).then((r) => r.ok, () => false), 60_000);
-  browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=document-user-activation-required'] });
+  browser = await chromium.launch({ channel: 'chrome', args: ['--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', '--autoplay-policy=document-user-activation-required'] });
 
   console.log('\nAccess before anyone exists');
   const guest = await person();
@@ -148,7 +148,10 @@ try {
     await p.page.getByRole('button', { name: 'Continue' }).click();
     await p.page.waitForURL('**/portal');
     await p.page.getByRole('button', { name: 'Enter event' }).waitFor();
-    if (name === 'aarav') await shot(p.page, '04-welcome-mobile', false);
+    if (name === 'aarav') {
+      await p.page.waitForTimeout(2500);
+      await shot(p.page, '04-welcome-mobile', false);
+    }
     await enter(p.page);
   }
   ok((await q('SELECT count(*)::int n FROM "Employee" WHERE "registeredAt" IS NOT NULL'))[0].n === 3, 'all three registered by email code');
@@ -206,11 +209,11 @@ try {
   await write('aarav', 'Generous teacher', 'Stayed late to walk two new joiners through the deployment process.', 'Explains it until it clicks');
   ok((await statuses()) === 'SUBMITTED,OPEN,PENDING', 'a double-clicked submit advanced exactly one turn');
   await people.meera.page.goto('/portal');
-  await people.meera.page.getByRole('heading', { name: /your turn/ }).waitFor();
+  await people.meera.page.getByRole('heading', { name: /your turn/i }).waitFor();
   await shot(people.meera.page, '08-home-mobile');
   await write('meera', 'Calm problem solver', 'When the Friday release broke, she traced the fault and talked everyone through the fix.', 'Keeps her head when everything is on fire');
   await people.nishtha.page.goto('/portal');
-  await people.nishtha.page.getByRole('heading', { name: /your turn/ }).waitFor();
+  await people.nishtha.page.getByRole('heading', { name: /your turn/i }).waitFor();
   await people.nishtha.page.waitForTimeout(600);
   await shot(people.nishtha.page, '09-home-desktop');
   await write('nishtha', 'Sharp eye for detail', 'Spotted the billing rounding error that three reviews had missed.', 'Finds the bug before it finds you');
@@ -288,6 +291,8 @@ try {
   await a.getByText('Released. The employee gets an email.').waitFor();
   await until('designs email', () => inbox.find((m) => m.to === mail('nishtha') && /three T-shirt designs are ready/.test(m.subject)));
   ok(true, 'reviewed, edited, approved, released and emailed');
+  const designsMail = inbox.find((m) => m.to === mail('nishtha') && /three T-shirt designs are ready/.test(m.subject))!;
+  ok((designsMail.html.match(/src="data:image\/(png|jpeg);base64,/g) ?? []).length === 2 && !designsMail.html.includes('cid:'), 'the email carries the uploaded logo and a picture of the three shirts');
 
   console.log('\n4. Nishtha chooses Design 2, M, Navy');
   const n = people.nishtha.page;
@@ -297,14 +302,12 @@ try {
   await n.getByLabel('Size', { exact: true }).selectOption({ label: 'M' });
   ok((await n.getByLabel('Colour', { exact: true }).evaluate((el: HTMLSelectElement) => el.selectedOptions[0]?.text)) === 'Navy', 'the default colour is chosen in advance');
   await n.getByLabel('Shirt type').selectOption({ label: 'Oversized' });
-  await n.waitForTimeout(300);
+  await n.waitForTimeout(2500);
   await shot(n, '12-choose');
   await n.getByRole('button', { name: 'Review my T-shirt' }).click();
   await n.getByRole('button', { name: 'Submit for Printing' }).waitFor();
   await n.waitForTimeout(400);
   await shot(n, '13-summary', false);
-  const textures: string[] = [];
-  n.on('request', (r) => r.url().includes('/api/art/') && textures.push(r.url()));
   await n.getByRole('button', { name: 'Submit for Printing' }).click();
   await n.waitForURL('**/portal/reveal');
   const reveal = n.getByTestId('reveal');
@@ -316,6 +319,13 @@ try {
   await shot(n, '15-reveal-back', false);
   const [order] = await q('SELECT o.reference, o.id, r."designSlot", r.size, r."colourName", r.quantity, r."submittedAt", r."designRevisionId" FROM "ShirtOrder" o JOIN "OrderRevision" r ON r."orderId" = o.id');
   ok(order.designSlot === 2 && order.size === 'M' && order.colourName === 'Navy' && order.quantity === 1 && order.submittedAt, 'saved Design 2, M, Navy, quantity one, with a timestamp');
+  // A browser with an empty cache, opened straight on the reveal, so every artwork request belongs to it.
+  const fresh = await person({ storageState: await people.nishtha.context.storageState() });
+  const textures: string[] = [];
+  fresh.page.on('request', (r) => r.url().includes('/api/art/') && textures.push(r.url()));
+  await fresh.page.goto('/portal/reveal');
+  await until('the reveal’s artwork', () => textures.length >= 2);
+  await fresh.context.close();
   ok(textures.length >= 2 && textures.every((t) => t.includes(order.designRevisionId)), 'the 3D textures come from the ordered artwork revision');
   await n.getByRole('button', { name: 'Replay' }).click();
   await until('replay', async () => (await phase()) === 'playing');
@@ -345,6 +355,7 @@ try {
   await still.page.goto('/portal/reveal');
   await enter(still.page);
   await loaded(still.page, '[data-phase=static] img', 2);
+  ok((await still.page.locator('.portal-shell').evaluate((el) => getComputedStyle(el).opacity)) === '1', 'the page shows at once when motion is reduced');
   await shot(still.page, '16-reveal-static-mobile');
   ok((await still.page.locator('canvas').count()) === 0, 'reduced motion shows the flat front and back');
   await still.context.close();
@@ -355,6 +366,30 @@ try {
   await loaded(broken, '[data-phase=static] img', 2);
   ok((await q('SELECT count(*)::int n FROM "OrderRevision"'))[0].n === 1, 'a failed 3D load falls back and keeps the order');
   await broken.context().close();
+
+  console.log('\nEvery employee page, from small phones to desktop');
+  const walker = await person({ storageState: session });
+  await walker.page.goto('/portal');
+  await enter(walker.page);
+  for (const [width, height] of [[320, 568], [360, 740], [430, 932], [768, 1024], [844, 390], [1024, 768], [1920, 1080]]) {
+    await walker.page.setViewportSize({ width, height });
+    const wide: string[] = [];
+    for (const path of ['/portal', '/portal/feedback', '/portal/designs', '/portal/reveal']) {
+      await walker.page.goto(path);
+      await walker.page.getByRole('heading', { level: 1 }).waitFor();
+      const over = await walker.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      if (over > 1) wide.push(`${path} by ${over}px`);
+    }
+    ok(!wide.length, `everything fits at ${width} × ${height}${wide.length ? `: ${wide.join(', ')}` : ''}`);
+  }
+  await walker.page.setViewportSize({ width: 1280, height: 800 });
+  await walker.page.goto('/portal');
+  await walker.page.locator('.stage canvas').waitFor();
+  await walker.page.locator('.stage canvas').evaluate((el) => void ((el as unknown as { mark: number }).mark = 1));
+  await walker.page.getByRole('link', { name: 'My T-shirt' }).click();
+  await walker.page.getByRole('heading', { name: 'Choose your T-shirt' }).waitFor();
+  ok(await walker.page.locator('.stage canvas').evaluate((el) => (el as unknown as { mark?: number }).mark === 1), 'one 3D shirt carries on from page to page');
+  await walker.context.close();
 
   console.log('\nOwnership');
   const other = people.aarav.context.request;

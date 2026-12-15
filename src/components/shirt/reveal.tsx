@@ -4,12 +4,13 @@ import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { recordReveal } from '@/app/actions/portal';
 import { StageBoundary } from './boundary';
-import type { ShirtArt } from './stage';
+import { StagePause } from './stage-host';
+import type { ShirtArt } from './store';
 import { use3d } from './use-3d';
 
 const ShirtStage = dynamic(() => import('./stage'), { ssr: false });
 
-export function Reveal({ art, colour, colourName, mockups, label }: { art: ShirtArt; colour: string; colourName: string; mockups: { front: string; back: string }; label: string }) {
+export function Reveal({ art, colour, colourName, mockups, label, words }: { art: ShirtArt; colour: string; colourName: string; mockups: { front: string; back: string }; label: string; words: string }) {
   const support = use3d();
   const box = useRef<HTMLDivElement>(null);
   const logged = useRef(false);
@@ -47,8 +48,10 @@ export function Reveal({ art, colour, colourName, mockups, label }: { art: Shirt
   };
 
   return (
-    <div ref={box} className={`relative flex flex-col overflow-hidden ${full ? 'fixed inset-0 z-50' : 'rounded-[22px] border border-line'}`} style={{ background: 'radial-gradient(80% 70% at 50% 40%, color-mix(in srgb, var(--accent) 24%, var(--bg)), var(--bg))' }} data-testid="reveal" data-phase={flat ? 'static' : phase}>
-      <div className={`relative w-full ${full ? 'flex-1' : 'h-[min(70dvh,42rem)] min-h-[22rem]'}`} role="img" aria-label={label}>
+    <>
+    <StagePause />
+    <div ref={box} className={`relative flex flex-col overflow-hidden ${full ? 'fixed inset-0 z-50' : 'rounded-[28px] border border-line shadow-2xl'}`} style={{ background: 'radial-gradient(80% 70% at 50% 40%, color-mix(in srgb, var(--accent) 24%, var(--bg)), var(--bg))' }} data-testid="reveal" data-phase={flat ? 'static' : phase}>
+      <div className={`relative w-full ${full ? 'flex-1' : 'h-[min(74svh,46rem)] min-h-[24rem]'}`} role="img" aria-label={label}>
         {flat ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 p-4 sm:flex-row sm:gap-6">
             {(['front', 'back'] as const).map((side) => (
@@ -64,7 +67,7 @@ export function Reveal({ art, colour, colourName, mockups, label }: { art: Shirt
             <StageBoundary fallback={null} onFail={() => setFailed(true)}>
               <div className={`h-full transition-opacity duration-700 ${phase === 'loading' ? 'opacity-0' : 'cursor-grab opacity-100 active:cursor-grabbing'}`}>
                 <ShirtStage
-                  mode="reveal" colour={colour} art={art} take={take}
+                  colour={colour} art={art} words={words} take={take}
                   onReady={() => {
                     setPhase('playing');
                     record('3d');
@@ -93,5 +96,6 @@ export function Reveal({ art, colour, colourName, mockups, label }: { art: Shirt
         {!flat && <p className="hint basis-full text-center" aria-live="polite">{phase === 'done' ? 'Drag to turn the shirt.' : ' '}</p>}
       </div>
     </div>
+    </>
   );
 }

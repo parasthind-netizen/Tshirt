@@ -3,7 +3,7 @@ import { useMemo, useRef, useState } from 'react';
 import { retryEmail, saveSmtp, saveTemplate, sendTest, setEventEmails, type SmtpForm } from '@/app/actions/admin';
 import { Field, Notice } from '@/components/ui/bits';
 import { useAction } from '@/components/ui/use-action';
-import { isOtp, renderEmail, templateProblems, TEMPLATES, VARIABLES, type TemplateKey, type Variable } from '@/lib/email-templates';
+import { bannersFit, isOtp, renderEmail, templateProblems, TEMPLATES, VARIABLES, type EmailImages, type TemplateKey, type Variable } from '@/lib/email-templates';
 
 export function RetryEmail({ id }: { id: string }) {
   const { act, pending } = useAction();
@@ -56,7 +56,7 @@ export function SmtpPanel({ initial, hasPassword, eventsOn, testTo }: { initial:
 
 type Saveable = { key: TemplateKey; subject: string; body: string; enabled: boolean };
 
-export function TemplatePanel({ templates, theme, eventTitle }: { templates: Saveable[]; theme: { background: string; accent: string }; eventTitle: string }) {
+export function TemplatePanel({ templates, theme, eventTitle, logo }: { templates: Saveable[]; logo: EmailImages['logo']; theme: { background: string; accent: string }; eventTitle: string }) {
   const [key, setKey] = useState<TemplateKey>('turn_opened');
   const [drafts, setDrafts] = useState<Partial<Record<TemplateKey, Saveable>>>({});
   const last = useRef<{ field: 'subject' | 'body'; at: number }>({ field: 'body', at: -1 });
@@ -69,7 +69,11 @@ export function TemplatePanel({ templates, theme, eventTitle }: { templates: Sav
   const problems = templateProblems(key, value.subject, value.body);
   const dirty = JSON.stringify(value) !== JSON.stringify(saved);
   const set = (patch: Partial<Saveable>) => setDrafts((d) => ({ ...d, [key]: { ...value, ...patch } }));
-  const preview = useMemo(() => renderEmail(value, { ...VARIABLES, event_title: eventTitle }, theme), [value, eventTitle, theme]);
+  const banner = bannersFit(theme) ? meta.banner : undefined;
+  const preview = useMemo(
+    () => renderEmail(value, { ...VARIABLES, event_title: eventTitle }, theme, { logo, banner: banner ? { src: `/email/${banner}.jpg`, alt: '' } : null }),
+    [value, eventTitle, theme, logo, banner],
+  );
   const insert = (v: Variable) => {
     const { field, at } = last.current;
     const text = value[field];
@@ -99,7 +103,7 @@ export function TemplatePanel({ templates, theme, eventTitle }: { templates: Sav
       <div className="mt-5 grid gap-6 2xl:grid-cols-2">
         <div className="space-y-4">
           <Field label="Subject">{(p) => <input {...p} ref={subject} className="input" maxLength={200} value={value.subject} onChange={(e) => set({ subject: e.target.value })} onSelect={track('subject')} />}</Field>
-          <Field label="Body" hint="Leave a blank line between paragraphs. **Bold**, # large text, and [Button label](link) on its own line also work.">{(p) => <textarea {...p} ref={body} className="input font-mono !text-[0.9rem]" rows={13} value={value.body} onChange={(e) => set({ body: e.target.value })} onSelect={track('body')} />}</Field>
+          <Field label="Body" hint="Start the first line with # for the big title. Leave a blank line between paragraphs. **Bold** and [Button label](link) on its own line also work.">{(p) => <textarea {...p} ref={body} className="input font-mono !text-[0.9rem]" rows={13} value={value.body} onChange={(e) => set({ body: e.target.value })} onSelect={track('body')} />}</Field>
           <div>
             <p className="label">Insert a variable</p>
             <div className="flex flex-wrap gap-2">{meta.variables.map((v) => <button key={v} type="button" className="btn btn-quiet btn-sm font-mono" onClick={() => insert(v)}>{`{{${v}}}`}</button>)}</div>
@@ -112,9 +116,10 @@ export function TemplatePanel({ templates, theme, eventTitle }: { templates: Sav
         </div>
         <div>
           <p className="label">Preview with sample details</p>
+          <p className="hint mb-2">{logo ? 'Uses the site logo from Branding & Music.' : 'Upload a site logo under Branding & Music to show it here.'}{(key === 'designs_ready' || key === 'shirt_submitted') && ' The real email pictures the person’s own shirts.'}</p>
           <div className="overflow-hidden rounded-xl border border-line bg-[#e9f0f7] text-[#1a2b40]">
             <p className="border-b border-black/10 bg-white px-4 py-3 font-semibold" data-testid="subject-preview">{preview.subject}</p>
-            <iframe title="Email preview" sandbox="" srcDoc={preview.html} className="h-[34rem] w-full" />
+            <iframe title="Email preview" sandbox="" srcDoc={preview.html} className="h-[46rem] w-full" />
           </div>
         </div>
       </div>

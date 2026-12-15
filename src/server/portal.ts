@@ -1,7 +1,9 @@
+import { sheetSize } from './art/render';
 import { parseQuestions } from './chains';
 import { db } from './db';
 import { selectionWindow } from './orders';
 import { getSetting } from './settings';
+import { readAsset } from './storage';
 
 /** Everything the portal shows, scoped to one employee. Never includes feedback written about them. */
 export async function portalState(employeeId: string) {
@@ -30,3 +32,22 @@ export async function portalState(employeeId: string) {
   };
 }
 export type PortalState = Awaited<ReturnType<typeof portalState>>;
+
+type Shirt = { hex: string; tone: 'DARK' | 'LIGHT' };
+
+/** Dimensions frozen into the artwork when it was drawn, not today's print settings. */
+export async function frozenSizes(revisionId: string) {
+  const r = await db.designRevision.findUniqueOrThrow({ where: { id: revisionId } });
+  const size = async (id: string) => sheetSize((await readAsset(id)).body);
+  return { frontSize: await size(r.frontDarkId), backSize: await size(r.backDarkId) };
+}
+
+/** Addresses of one frozen revision for the 3D shirt and its flat stand-ins. The routes check who may open them. */
+export async function shirtArt(revisionId: string, { hex, tone }: Shirt) {
+  const colour = hex.toLowerCase();
+  return {
+    colour,
+    art: { front: `/api/art/${revisionId}/front?tone=${tone}`, back: `/api/art/${revisionId}/back?tone=${tone}`, ...(await frozenSizes(revisionId)) },
+    mockups: { front: `/api/mockup/${revisionId}/front?colour=${colour.slice(1)}`, back: `/api/mockup/${revisionId}/back?colour=${colour.slice(1)}` },
+  };
+}

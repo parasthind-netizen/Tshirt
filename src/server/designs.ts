@@ -145,7 +145,7 @@ export async function releaseSets(actor: Actor, ids?: string[]) {
       const claimed = await tx.designSet.updateMany({ where: { id: set.id, status: 'APPROVED' }, data: { status: 'RELEASED', releasedAt: new Date() } });
       if (!claimed.count) return;
       await log(tx, actor, { action: 'design.released', summary: 'Released three designs to the employee', employeeId: set.employeeId, entity: ['DesignSet', set.id] });
-      await queueEmail(tx, 'designs_ready', { key: `designs-ready:${set.id}`, employeeId: set.employeeId });
+      await queueEmail(tx, 'designs_ready', { key: `designs-ready:${set.id}`, employeeId: set.employeeId, shirts: `designs_${set.id}` });
     });
   }
   return sets.length;

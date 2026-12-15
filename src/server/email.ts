@@ -1,12 +1,13 @@
 import nodemailer from 'nodemailer';
 import { formatWhen } from '@/lib/dates';
-import { TEMPLATES, isOtp, renderEmail, templateProblems, type TemplateKey, type Vars } from '@/lib/email-templates';
+import { bannersFit, TEMPLATES, isOtp, renderEmail, templateProblems, type TemplateKey, type Vars } from '@/lib/email-templates';
 import type { Settings } from '@/lib/settings-schema';
 import { diff, log, SYSTEM, type Actor } from './activity';
 import { decryptSecret } from './crypto';
 import { db, type Db } from './db';
 import { env } from './env';
 import { AppError } from './errors';
+import { emailLogo, inlineImages } from './email-images';
 import { getSetting } from './settings';
 
 type Smtp = { host: string; port: number; tls: 'none' | 'starttls' | 'tls'; username: string; password: string; from: { name: string; address: string } };
@@ -56,7 +57,7 @@ async function transmit(config: Smtp, mail: Outgoing) {
   });
   try {
     await transport.sendMail({
-      from: config.from, to: mail.to, subject: mail.subject, html: mail.html, text: mail.text,
+      from: config.from, to: mail.to, subject: mail.subject, html: mail.html, text: mail.text, attachments: await inlineImages(mail.html),
       // Stable per message, so a provider can recognise a repeat of the same email.
       messageId: `<${mail.id}@${config.from.address.split('@')[1] ?? 'localhost'}>`,
     });
@@ -102,7 +103,7 @@ export async function sendOtpEmail(purpose: 'REGISTRATION' | 'LOGIN', email: str
   const key: TemplateKey = purpose === 'REGISTRATION' ? 'registration_otp' : 'login_otp';
   const [event, smtp, template] = await Promise.all([getSetting('event'), getSetting('smtp'), getTemplate(key)]);
   const vars = { first_name: firstName(otp.name), event_title: event.title, site_url: env.appUrl, code_minutes: String(otp.minutes) };
-  const mail = renderEmail(template, { ...vars, code: otp.code }, event);
+  const mail = renderEmail(template, { ...vars, code: otp.code }, event, { logo: await emailLogo() });
   let config: Smtp | null = null;
   let failure: string | null = null;
   try {
@@ -123,7 +124,11 @@ export async function sendOtpEmail(purpose: 'REGISTRATION' | 'LOGIN', email: str
   return !failure;
 }
 
-type QueueOptions = { key: string; employeeId?: string; to?: { email: string; name: string }; vars?: Vars };
+type QueueOptions = {
+  key: string; employeeId?: string; to?: { email: string; name: string }; vars?: Vars;
+  /** A banner made from this person's own shirts, instead of the stock one. See email-images.ts. */
+  shirts?: `order_${string}` | `designs_${string}`;
+};
 
 /** Queue an event email inside the caller's transaction. The dedupe key makes repeats a no-op. */
 export async function queueEmail(client: Db, key: Exclude<TemplateKey, 'registration_otp' | 'login_otp'>, options: QueueOptions) {
@@ -131,12 +136,16 @@ export async function queueEmail(client: Db, key: Exclude<TemplateKey, 'registra
   const smtp = await getSetting('smtp', client);
   const template = await getTemplate(key, client);
   const employee = options.employeeId ? await client.employee.findUnique({ where: { id: options.employeeId }, include: { team: true } }) : null;
+  const stock = TEMPLATES[key].banner;
   const to = options.to ?? (employee && { email: employee.email, name: employee.fullName });
   if (!to) return;
   const mail = renderEmail(template, {
     first_name: firstName(to.name), event_title: event.title, team_name: employee?.team?.name ?? 'your team', site_url: env.appUrl,
     selection_deadline: event.selectionDeadline ? formatWhen(event.selectionDeadline, event.timezone) : 'the closing date', ...options.vars,
-  }, event);
+  }, event, {
+    logo: await emailLogo(client),
+    banner: options.shirts ? { src: `cid:${options.shirts}`, alt: 'Your T-shirt' } : stock && bannersFit(event) ? { src: `cid:banner_${stock}`, alt: 'A T-shirt with a ribbon of words around it' } : null,
+  });
   const off = !smtp.eventEmailsEnabled ? 'Event notifications are turned off' : !template.enabled ? 'This template is turned off' : null;
   await client.emailMessage.createMany({
     skipDuplicates: true,
@@ -208,7 +217,7 @@ export async function sendTestEmail(actor: Actor, to: string) {
   const [smtp, event] = await Promise.all([getSetting('smtp'), getSetting('event')]);
   const config = resolveSmtp(smtp);
   if (!config) throw new AppError('Save the SMTP host and From address first.');
-  const mail = renderEmail({ subject: 'Test email from {{event_title}}', body: 'This is a test.\n\nIf you can read it, the email settings work.' }, { event_title: event.title }, event);
+  const mail = renderEmail({ subject: 'Test email from {{event_title}}', body: '# It works\n\nThis is a test. If you can read it, the email settings are right, and this is how event emails will look.' }, { event_title: event.title }, event, { logo: await emailLogo(), banner: bannersFit(event) ? { src: 'cid:banner_welcome', alt: 'A T-shirt with a ribbon of words around it' } : null });
   try {
     await transmit(config, { id: `test-${Date.now()}`, to, ...mail });
   } catch (error) {

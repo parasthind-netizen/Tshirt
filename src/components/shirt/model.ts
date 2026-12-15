@@ -22,6 +22,14 @@ export async function loadShirtGeometry(url = '/models/shirt.bin') {
   return geometry;
 }
 
+let shared: Promise<THREE.BufferGeometry> | null = null;
+/** The mesh never changes, so every 3D view uses one copy. A failed download can be tried again. */
+export const shirtGeometry = () =>
+  (shared ??= loadShirtGeometry().catch((error) => {
+    shared = null;
+    throw error;
+  }));
+
 export type SheetSize = { width: number; height: number };
 const blank = () => {
   const t = new THREE.DataTexture(new Uint8Array(4), 1, 1);
@@ -40,12 +48,24 @@ export function createShirtMaterial(colour: string, art?: { front?: THREE.Textur
   const uniforms = {
     artFront: { value: art?.front ?? blank() }, artBack: { value: art?.back ?? blank() },
     frontSize: { value: size(art?.frontSize) }, backSize: { value: size(art?.backSize) },
+    time: { value: 0 }, breeze: { value: 0 },
   };
+  material.userData.uniforms = uniforms;
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 edge; varying vec3 vEdge; varying vec3 vLocal; varying vec3 vLocalNormal;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvEdge = edge; vLocal = position; vLocalNormal = normal;');
+      .replace('#include <common>', '#include <common>\nattribute vec3 edge; varying vec3 vEdge; varying vec3 vLocal; varying vec3 vLocalNormal; uniform float time; uniform float breeze;')
+      // The cloth hangs from the shoulders, so it moves more towards the hem. Normals lean with it, which is what the eye sees.
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+        float hang = smoothstep(9.0, -15.0, position.y) * breeze;
+        float w1 = position.x * 0.42 + time * 1.7;
+        float w2 = position.x * 0.2 - position.y * 0.34 + time * 1.25;
+        objectNormal.x -= (cos(w1) * 0.42 + cos(w2) * 0.2) * hang * 0.34 * sign(objectNormal.z + 0.0001);
+        objectNormal.y += cos(w2) * 0.34 * hang * 0.3 * sign(objectNormal.z + 0.0001);`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vEdge = edge; vLocal = position; vLocalNormal = normal;
+        transformed.z += (sin(w1) + sin(w2)) * hang * 0.42;
+        transformed.x += sin(position.y * 0.3 + time * 1.4) * hang * 0.3;`);
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',

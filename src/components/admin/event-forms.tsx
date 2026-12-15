@@ -98,16 +98,31 @@ export function FeedbackRules({ initial, activeChains }: { initial: Settings['fe
 }
 
 type Size = { id?: string; label: string; active: boolean };
+type ShirtType = { id?: string; name: string; active: boolean };
 type Colour = { id?: string; name: string; hex: string; tone: 'DARK' | 'LIGHT'; active: boolean };
 
-export function ShirtOptionsForm({ sizes: s0, colours: c0, orders }: { sizes: Size[]; colours: Colour[]; orders: number }) {
+export function ShirtOptionsForm({ sizes: s0, colours: c0, types: t0, orders }: { sizes: Size[]; colours: Colour[]; types: ShirtType[]; orders: number }) {
   const [sizes, setSizes] = useState(s0);
   const [colours, setColours] = useState(c0);
+  const [types, setTypes] = useState(t0);
   const { act, pending } = useAction();
   const size = (i: number, patch: Partial<Size>) => setSizes((all) => all.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  const type = (i: number, patch: Partial<ShirtType>) => setTypes((all) => all.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   const colour = (i: number, patch: Partial<Colour>) => setColours((all) => all.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   return (
-    <Panel title="T-shirt sizes and colours" hint={orders ? `${orders} submitted ${orders === 1 ? 'order keeps' : 'orders keep'} the size and colour chosen at the time.` : 'Match these to what your vendor stocks.'} pending={pending} button="Save options" onSave={() => act(() => saveShirtOptions({ sizes, colours }), { success: 'Shirt options saved.' })}>
+    <Panel title="Shirt types, sizes and colours" hint={orders ? `${orders} submitted ${orders === 1 ? 'order keeps' : 'orders keep'} what was chosen at the time.` : 'Match these to what your vendor stocks.'} pending={pending} button="Save options" onSave={() => act(() => saveShirtOptions({ sizes, colours, types }), { success: 'Shirt options saved.' })}>
+      {/* Locked until the saved rows come back, so an edit made in between cannot be lost. */}
+      <fieldset disabled={pending} className="min-w-0 space-y-5">
+      <div className="max-w-xl"><h3 className="mb-3">Shirt types</h3>
+        <ul className="space-y-2">{types.map((t, i) => (
+          <li key={t.id ?? `new-${i}`} className="flex items-center gap-3">
+            <input className="input" aria-label={`Shirt type ${i + 1}`} value={t.name} onChange={(e) => type(i, { name: e.target.value })} maxLength={40} placeholder="Oversized, Polo, Women’s fit" required />
+            <label className="flex items-center gap-2 text-[0.9rem]"><input type="checkbox" className="check" checked={t.active} onChange={(e) => type(i, { active: e.target.checked })} />On</label>
+            <button type="button" className="btn btn-quiet btn-sm btn-icon shrink-0" aria-label={`Remove ${t.name || 'shirt type'}`} onClick={() => setTypes((all) => all.filter((_, j) => j !== i))}><Trash2 className="size-4" aria-hidden /></button>
+          </li>))}</ul>
+        <button type="button" className="btn btn-quiet btn-sm mt-3" onClick={() => setTypes((all) => [...all, { name: '', active: true }])}><Plus className="size-4" aria-hidden />Add shirt type</button>
+        <p className="hint mt-3">The type goes on the order and the vendor sheet. Pictures and the 3D reveal always show a round-neck shirt.</p>
+      </div>
       <div className="grid gap-8 lg:grid-cols-[1fr_1.7fr]">
         <div><h3 className="mb-3">Sizes</h3>
           <ul className="space-y-2">{sizes.map((s, i) => (
@@ -130,6 +145,7 @@ export function ShirtOptionsForm({ sizes: s0, colours: c0, orders }: { sizes: Si
           <button type="button" className="btn btn-quiet btn-sm mt-3" onClick={() => setColours((all) => [...all, { name: '', hex: '#7a8794', tone: 'DARK', active: true }])}><Plus className="size-4" aria-hidden />Add colour</button>
         </div>
       </div>
+      </fieldset>
     </Panel>
   );
 }

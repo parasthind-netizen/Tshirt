@@ -2,7 +2,7 @@ import type { OrderStatus } from '@/generated/prisma/client';
 import { z } from 'zod';
 import { HEX } from '@/lib/colour';
 import { diff, log, type Actor } from './activity';
-import { db, type Tx } from './db';
+import { db, type Db, type Tx } from './db';
 import { queueEmail } from './email';
 import { AppError } from './errors';
 import { getSetting } from './settings';
@@ -19,9 +19,23 @@ export function selectionWindow({ deadline, reopened, status }: WindowInput) {
   return { open: true, reason: null };
 }
 
-const describe = (r: { designSlot: number; size: string; colourName: string }) => `Design ${r.designSlot}, size ${r.size}, ${r.colourName}`;
+const describe = (r: { designSlot: number; shirtType: string; size: string; colourName: string }) =>
+  [`Design ${r.designSlot}`, r.shirtType, `size ${r.size}`, r.colourName].filter(Boolean).join(', ');
 
-export async function submitSelection(user: { id: string; name: string; employeeId: string }, input: { designRevisionId: string; sizeId: string; colourId: string }) {
+/** Defaults and locks, resolved against what is on offer now. A default that was switched off falls back to the first option. */
+export async function shirtChoices(client: Db = db) {
+  const choice = await getSetting('shirtChoice', client);
+  const [sizes, colours, types] = [
+    await client.shirtSize.findMany({ where: { active: true }, orderBy: { sort: 'asc' } }), await client.shirtColour.findMany({ where: { active: true }, orderBy: { sort: 'asc' } }), await client.shirtType.findMany({ where: { active: true }, orderBy: { sort: 'asc' } }),
+  ];
+  const resolve = <T extends { id: string }>(list: T[], id: string | null, open: boolean) => {
+    const chosen = list.find((x) => x.id === id) ?? (open ? undefined : list[0]);
+    return { list: open || !chosen ? list : [chosen], defaultId: chosen?.id ?? null };
+  };
+  return { sizes, colours: resolve(colours, choice.colourId, choice.colourOpen), types: resolve(types, choice.typeId, choice.typeOpen), slot: choice.slot, designOpen: choice.designOpen };
+}
+
+export async function submitSelection(user: { id: string; name: string; employeeId: string }, input: { designRevisionId: string; sizeId: string; colourId: string; typeId: string }) {
   return db.$transaction(async (tx) => {
     const actor = { id: user.id, name: user.name };
     await tx.$queryRaw`SELECT id FROM "DesignSet" WHERE "employeeId" = ${user.employeeId} FOR UPDATE`;
@@ -29,17 +43,21 @@ export async function submitSelection(user: { id: string; name: string; employee
     if (set?.status !== 'RELEASED') throw new AppError('Your designs are not ready yet.');
     const design = set.designs.find((d) => d.approvedRevisionId === input.designRevisionId);
     if (!design) throw new AppError('This design was updated while you were choosing. Refresh to see the latest version.');
-    const [size, colour, event, existing] = [
-      await tx.shirtSize.findFirst({ where: { id: input.sizeId, active: true } }), await tx.shirtColour.findFirst({ where: { id: input.colourId, active: true } }),
+    const offer = await shirtChoices(tx);
+    if (!offer.designOpen && design.slot !== offer.slot) throw new AppError('The event team has set one design for everyone. Refresh to see it.');
+    const size = offer.sizes.find((s) => s.id === input.sizeId);
+    const colour = offer.colours.list.find((c) => c.id === input.colourId);
+    const type = offer.types.list.find((t) => t.id === input.typeId);
+    const [event, existing] = [
       await getSetting('event', tx), await tx.shirtOrder.findUnique({ where: { employeeId: user.employeeId }, include: { revisions: { orderBy: { number: 'desc' } } } }),
     ];
-    if (!size || !colour) throw new AppError('That size or colour is no longer available. Choose another.');
+    if (!size || !colour || !type) throw new AppError('That size, colour or shirt type is not on offer any more. Refresh and choose again.');
     const window = selectionWindow({ deadline: event.selectionDeadline, reopened: set.selectionReopened, status: existing?.status });
     if (!window.open) throw new AppError(window.reason!);
 
-    const choice = { designSlot: design.slot, designRevisionId: input.designRevisionId, size: size.label, colourName: colour.name, colourHex: colour.hex, tone: colour.tone };
+    const choice = { designSlot: design.slot, designRevisionId: input.designRevisionId, shirtType: type.name, size: size.label, colourName: colour.name, colourHex: colour.hex, tone: colour.tone };
     const previous = existing?.revisions[0];
-    const same = previous && previous.designRevisionId === choice.designRevisionId && previous.size === choice.size && previous.colourName === choice.colourName && previous.colourHex === choice.colourHex;
+    const same = previous && previous.designRevisionId === choice.designRevisionId && previous.shirtType === choice.shirtType && previous.size === choice.size && previous.colourName === choice.colourName && previous.colourHex === choice.colourHex;
     if (existing && same) {
       // A repeat click or an unchanged resubmission never creates a second order revision.
       if (set.selectionReopened) {
@@ -58,10 +76,10 @@ export async function submitSelection(user: { id: string; name: string; employee
     }
     await tx.orderRevision.create({ data: { orderId: order.id, number: order.currentRevision, ...choice } });
     await tx.designSet.update({ where: { id: set.id }, data: { selectionReopened: false } });
-    const summary = (r: typeof choice) => ({ design: r.designSlot, size: r.size, colour: r.colourName });
+    const summary = (r: typeof choice) => ({ design: r.designSlot, type: r.shirtType, size: r.size, colour: r.colourName });
     await log(tx, actor, {
       action: existing ? 'order.changed' : 'order.submitted', summary: `${existing ? 'Changed their shirt to' : 'Chose'} ${describe(choice)} (${order.reference})`, employeeId: user.employeeId, entity: ['ShirtOrder', order.id],
-      before: previous && { design: previous.designSlot, size: previous.size, colour: previous.colourName }, after: summary(choice),
+      before: previous && { design: previous.designSlot, type: previous.shirtType, size: previous.size, colour: previous.colourName }, after: summary(choice),
     });
     await queueEmail(tx, 'shirt_submitted', { key: `shirt-submitted:${order.id}:${order.currentRevision}`, employeeId: user.employeeId, vars: { order_reference: order.reference, shirt_summary: describe(choice) } });
     return { reference: order.reference };
@@ -114,32 +132,36 @@ export async function logReveal(user: { id: string; name: string; employeeId: st
 
 const optionsInput = z.object({
   sizes: z.array(z.object({ id: z.string().optional(), label: z.string().trim().min(1, 'Name every size').max(20), active: z.boolean() })).min(1, 'Keep at least one size').max(30),
+  types: z.array(z.object({ id: z.string().optional(), name: z.string().trim().min(1, 'Name every shirt type').max(40), active: z.boolean() })).min(1, 'Keep at least one shirt type').max(20),
   colours: z.array(z.object({ id: z.string().optional(), name: z.string().trim().min(1, 'Name every colour').max(40), hex: z.string().regex(HEX, 'Use a 6-digit hex colour'), tone: z.enum(['DARK', 'LIGHT']), active: z.boolean() })).min(1, 'Keep at least one colour').max(30),
 });
 export type ShirtOptions = z.input<typeof optionsInput>;
 
 const readOptions = async (tx: Tx) => ({
   sizes: (await tx.shirtSize.findMany({ orderBy: { sort: 'asc' } })).map((s) => `${s.label}${s.active ? '' : ' (off)'}`),
+  types: (await tx.shirtType.findMany({ orderBy: { sort: 'asc' } })).map((t) => `${t.name}${t.active ? '' : ' (off)'}`),
   colours: (await tx.shirtColour.findMany({ orderBy: { sort: 'asc' } })).map((c) => `${c.name} ${c.hex} ${c.tone.toLowerCase()}${c.active ? '' : ' (off)'}`),
 });
 
 /** Options are switched off rather than deleted. Submitted orders hold their own copy of the labels. */
 export async function saveShirtOptions(actor: Actor, raw: ShirtOptions) {
   const input = optionsInput.parse(raw);
-  for (const list of [input.sizes.map((s) => s.label), input.colours.map((c) => c.name)]) {
-    if (new Set(list.map((v) => v.toLowerCase())).size !== list.length) throw new AppError('Each size and colour name must be different.');
+  for (const list of [input.sizes.map((s) => s.label), input.colours.map((c) => c.name), input.types.map((t) => t.name)]) {
+    if (new Set(list.map((v) => v.toLowerCase())).size !== list.length) throw new AppError('Each size, colour and shirt type needs a different name.');
   }
-  if (!input.sizes.some((s) => s.active) || !input.colours.some((c) => c.active)) throw new AppError('Keep at least one size and one colour switched on.');
+  if (!input.sizes.some((s) => s.active) || !input.colours.some((c) => c.active) || !input.types.some((t) => t.active)) throw new AppError('Keep at least one size, one colour and one shirt type switched on.');
   await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('shirt-options'))`;
     const before = await readOptions(tx);
     const keep = (items: { id?: string }[]) => items.flatMap((i) => (i.id ? [i.id] : []));
     await tx.shirtSize.deleteMany({ where: { id: { notIn: keep(input.sizes) } } });
+    await tx.shirtType.deleteMany({ where: { id: { notIn: keep(input.types) } } });
     await tx.shirtColour.deleteMany({ where: { id: { notIn: keep(input.colours) } } });
     for (const [sort, { id, ...data }] of input.sizes.entries()) await (id ? tx.shirtSize.update({ where: { id }, data: { ...data, sort } }) : tx.shirtSize.create({ data: { ...data, sort } }));
+    for (const [sort, { id, ...data }] of input.types.entries()) await (id ? tx.shirtType.update({ where: { id }, data: { ...data, sort } }) : tx.shirtType.create({ data: { ...data, sort } }));
     for (const [sort, { id, ...data }] of input.colours.entries()) await (id ? tx.shirtColour.update({ where: { id }, data: { ...data, sort } }) : tx.shirtColour.create({ data: { ...data, sort } }));
     const change = diff(before, await readOptions(tx));
-    if (change.changed) await log(tx, actor, { action: 'settings.shirt_options', summary: 'Updated shirt sizes and colours', before: change.before, after: change.after });
+    if (change.changed) await log(tx, actor, { action: 'settings.shirt_options', summary: 'Updated shirt types, sizes and colours', before: change.before, after: change.after });
   });
 }
 

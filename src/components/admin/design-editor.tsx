@@ -1,10 +1,11 @@
 'use client';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { previewDesign, saveDesign, uploadArtwork } from '@/app/actions/admin';
+import { Slider, Swatches } from '@/components/admin/design-controls';
 import { FileInput } from '@/components/admin/file-input';
 import { Field, Notice, Pill } from '@/components/ui/bits';
 import { useAction } from '@/components/ui/use-action';
-import { LAYOUTS, type DesignSpec, type Issue, type Layout } from '@/lib/design-spec';
+import { FONTS, LAYOUTS, type DesignSpec, type Issue, type Layout } from '@/lib/design-spec';
 
 type Revision = { id: string; number: number; by: string; at: string; note: string | null; approved: boolean; spec: DesignSpec };
 type Design = { id: string; slot: number; revisionId: string; number: number; spec: DesignSpec; issues: Issue[]; revisions: Revision[] };
@@ -14,13 +15,6 @@ type Props = { designs: Design[]; colours: Colour[]; defaultLogo: Logo; print: {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-function Slider({ label, value, min, max, step, unit, onChange }: { label: string; value: number; min: number; max: number; step: number; unit: string; onChange: (v: number) => void }) {
-  return (
-    <Field label={label}>
-      {(p) => <span className="flex items-center gap-3"><input {...p} type="range" className="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} /><output className="tabular w-16 shrink-0 text-right text-[0.9rem]">{value}{unit}</output></span>}
-    </Field>
-  );
-}
 const Group = ({ title, children, hint }: { title: string; hint?: string; children: ReactNode }) => (
   <fieldset className="border-t border-line pt-5"><legend className="float-left mb-3 w-full font-display text-[1.05rem] font-semibold">{title}</legend><div className="clear-both space-y-4">{hint && <p className="hint">{hint}</p>}{children}</div></fieldset>
 );
@@ -83,9 +77,7 @@ export function DesignEditor({ designs, colours, defaultLogo, print }: Props) {
           <div className="glass p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-muted">{dirty ? (live?.key === key ? 'Unsaved preview' : 'Updating preview…') : `Revision ${design.number}`}</p>
-              <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Preview shirt colour">
-                {colours.map((c) => <button key={c.id} type="button" role="radio" aria-checked={c.id === colourId} aria-label={c.name} title={c.name} className={`size-8 rounded-full border-2 ${c.id === colourId ? 'border-accent' : 'border-white/25'}`} style={{ background: c.hex }} onClick={() => setColour(c.id)} />)}
-              </div>
+              <Swatches colours={colours} value={colourId} onChange={setColour} />
             </div>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               {(['back', 'front'] as const).map((side) => (
@@ -121,6 +113,7 @@ export function DesignEditor({ designs, colours, defaultLogo, print }: Props) {
           <Field label="Back layout">{(p) => <select {...p} className="input" value={spec.layout} onChange={(e) => set({ layout: e.target.value as Layout })}>{Object.entries(LAYOUTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>}</Field>
           {spec.layout === 'artwork' ? uploads('backArtwork', 'Back artwork') : (
             <>
+              <Field label="Lettering">{(p) => <select {...p} className="input" value={spec.font} onChange={(e) => set({ font: e.target.value as DesignSpec['font'] })}>{Object.entries(FONTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>}</Field>
               <Field label="Headline">{(p) => <textarea {...p} className="input" rows={2} maxLength={160} value={spec.text.headline} onChange={(e) => set({ text: { ...spec.text, headline: e.target.value } })} />}</Field>
               <Field label={spec.layout === 'badge' ? 'Top arc' : 'Supporting text'}>{(p) => <textarea {...p} className="input" rows={2} maxLength={160} value={spec.text.support} onChange={(e) => set({ text: { ...spec.text, support: e.target.value } })} />}</Field>
               <Field label={spec.layout === 'badge' ? 'Bottom arc' : 'Footer'}>{(p) => <input {...p} className="input" maxLength={60} value={spec.text.footer} onChange={(e) => set({ text: { ...spec.text, footer: e.target.value } })} />}</Field>

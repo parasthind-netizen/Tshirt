@@ -1,4 +1,5 @@
-import { DEFAULT_COLOURS, LAYOUTS, designSpecSchema, type DesignSpec, type Issue } from '@/lib/design-spec';
+import { specFromTemplate } from '@/lib/design-defaults';
+import { LAYOUTS, designSpecSchema, type DesignSpec, type Issue } from '@/lib/design-spec';
 import { log, SYSTEM, type Actor } from './activity';
 import { renderDesign, type RenderContext } from './art/render';
 import type { Answer } from './chains';
@@ -11,30 +12,10 @@ import { saveAsset } from './storage';
 export const parseIssues = (value: unknown) => (value ?? []) as Issue[];
 const hasErrors = (value: unknown) => parseIssues(value).some((i) => i.level === 'error');
 
-/** Trim feedback to a printable length at a sentence or word boundary. */
-export function excerpt(text: string, max: number) {
-  const flat = text.replace(/\s+/g, ' ').trim();
-  if ([...flat].length <= max) return flat;
-  const sentence = /^.+?[.!?](?=\s)/.exec(flat)?.[0];
-  if (sentence && [...sentence].length <= max) return sentence;
-  const cut = [...flat].slice(0, max - 1).join('');
-  return `${(cut.includes(' ') ? cut.slice(0, cut.lastIndexOf(' ')) : cut).replace(/[\s,;:–-]+$/, '')}…`;
-}
-
-/** Three compositions built only from the feedback this person received. */
-export function draftSpecs(answers: Answer[], name: string, team: string): DesignSpec[] {
-  const usable = answers.filter((a) => a.role !== 'none' && a.value);
-  const by = (role: Answer['role']) => usable.find((a) => a.role === role)?.value;
-  const headline = by('headline') ?? by('strength') ?? usable[0]?.value ?? '';
-  const strength = by('strength') ?? headline;
-  const example = by('example') ?? strength;
-  const footer = [...`${firstName(name)} · ${team}`].slice(0, 60).join('');
-  const base = { colours: DEFAULT_COLOURS, placement: { xIn: 0, yIn: 0, scale: 1 }, logo: null, backArtwork: null, frontArtwork: null };
-  return [
-    { ...base, layout: 'quote', text: { headline: excerpt(headline, 90), support: excerpt(example, 110), footer } },
-    { ...base, layout: 'stack', text: { headline: excerpt(strength, 60), support: strength === headline ? '' : excerpt(headline, 70), footer } },
-    { ...base, layout: 'badge', text: { headline: excerpt(headline, 80), support: excerpt(strength, 40), footer } },
-  ];
+/** The admin's three default designs, filled with the feedback this person received. */
+async function draftSpecs(answers: Answer[], name: string, team: string): Promise<DesignSpec[]> {
+  const { design1, design2, design3 } = await getSetting('designDefaults');
+  return [design1, design2, design3].map((t) => specFromTemplate(t, answers, { firstName: firstName(name), team }));
 }
 
 export async function renderContext(): Promise<RenderContext> {
@@ -73,7 +54,7 @@ export async function generateDesigns(chainId: string) {
       await log(db, SYSTEM, { action: 'design.feedback_changed', summary: 'New feedback arrived after the designs were approved', employeeId: entry.recipientId, entity: ['DesignSet', existing.id] });
       continue;
     }
-    const frozen = await Promise.all(draftSpecs(entry.answers as Answer[], entry.recipient.fullName, chain.team.name).map(freeze));
+    const frozen = await Promise.all((await draftSpecs(entry.answers as Answer[], entry.recipient.fullName, chain.team.name)).map(freeze));
     await db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Employee" WHERE id = ${entry.recipientId} FOR UPDATE`;
       const now = await tx.designSet.findUnique({ where: { employeeId: entry.recipientId }, include: { designs: true } });
@@ -97,7 +78,7 @@ export async function regenerateSet(actor: Actor, setId: string) {
   const set = await db.designSet.findUniqueOrThrow({ where: { id: setId }, include: { employee: true, chain: { include: { team: true } }, designs: true } });
   const feedback = await db.feedback.findFirst({ where: { recipientId: set.employeeId, current: true, turn: { chainId: set.chainId } }, orderBy: { submittedAt: 'desc' } })
     ?? await db.feedback.findUniqueOrThrow({ where: { id: set.feedbackId } });
-  const frozen = await Promise.all(draftSpecs(feedback.answers as Answer[], set.employee.fullName, set.chain.team.name).map(freeze));
+  const frozen = await Promise.all((await draftSpecs(feedback.answers as Answer[], set.employee.fullName, set.chain.team.name)).map(freeze));
   await db.$transaction(async (tx) => {
     for (const design of set.designs) await addRevision(tx, design.id, frozen[design.slot - 1], actor, 'Regenerated from feedback');
     await tx.designSet.update({ where: { id: setId }, data: { feedbackId: feedback.id, feedbackChanged: false } });
@@ -179,4 +160,11 @@ export async function refreshDrafts(actor: Actor) {
   }
   if (designs.length) await log(db, actor, { action: 'design.refreshed', summary: `Applied the current logo and print size to ${designs.length} draft designs` });
   return designs.length;
+}
+
+/** Redraw every unapproved set from the current default designs. Approved and released sets are left alone. */
+export async function applyDefaults(actor: Actor) {
+  const sets = await db.designSet.findMany({ where: { status: 'DRAFT' }, select: { id: true } });
+  for (const set of sets) await regenerateSet(actor, set.id);
+  return sets.length;
 }

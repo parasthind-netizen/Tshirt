@@ -227,13 +227,13 @@ describe('designs, order and export', () => {
     await designs.saveDesign(admin, list[1].id, { ...spec, text: { headline: 'Keeps the lights on', support: 'Calm problem solver', footer: 'Nishtha' } }, list[1].currentRevisionId!);
     list = await load();
     expect(list[1].currentRevision!.number).toBe(3);
-    await expect(orders.submitSelection(people.nishtha, { designRevisionId: list[1].currentRevisionId!, sizeId: 'size_m', colourId: 'colour_navy' })).rejects.toThrow(/not ready/);
+    await expect(orders.submitSelection(people.nishtha, { designRevisionId: list[1].currentRevisionId!, sizeId: 'size_m', colourId: 'colour_navy', typeId: 'type_round' })).rejects.toThrow(/not ready/);
     await designs.approveSet(admin, setId, list.map((d) => d.currentRevisionId!));
     await designs.releaseSets(admin, [setId]);
   });
   it('takes one order for design 2, M, Navy under a double click', async () => {
     const design = await db.design.findFirstOrThrow({ where: { setId, slot: 2 } });
-    const pick = { designRevisionId: design.approvedRevisionId!, sizeId: 'size_m', colourId: 'colour_navy' };
+    const pick = { designRevisionId: design.approvedRevisionId!, sizeId: 'size_m', colourId: 'colour_navy', typeId: 'type_round' };
     await Promise.all([orders.submitSelection(people.nishtha, pick), orders.submitSelection(people.nishtha, pick)]);
     const order = await db.shirtOrder.findFirstOrThrow({ where: { employeeId: people.nishtha.employeeId }, include: { revisions: true } });
     expect(order.revisions).toHaveLength(1);
@@ -251,7 +251,7 @@ describe('designs, order and export', () => {
     const order = await db.shirtOrder.findFirstOrThrow({ include: { revisions: { include: { designRevision: true } } } });
     expect(order.status).toBe('EXPORTED');
     const csv = strFromU8(zip['orders.csv']);
-    expect(csv).toContain(`${order.reference},1,,D2-r3,Navy,#1b2a4a,M,1`);
+    expect(csv).toContain(`${order.reference},1,,D2-r3,Round neck,Navy,#1b2a4a,M,1`);
     const everything = csv + strFromU8(zip['README.txt']) + Object.keys(zip).join();
     expect(everything).not.toMatch(/@techsara|Nishtha|walked us through/);
     const meta = await sharp(zip[`print/${order.reference}-R1_back.png`]).metadata();
@@ -264,7 +264,7 @@ describe('designs, order and export', () => {
   it('closes at the cutoff, reopens by admin, and flags the revised export', async () => {
     await updateSetting(admin, 'event', { selectionDeadline: new Date(Date.now() - 1000).toISOString() });
     const design = await db.design.findFirstOrThrow({ where: { setId, slot: 3 } });
-    const pick = { designRevisionId: design.approvedRevisionId!, sizeId: 'size_l', colourId: 'colour_white' };
+    const pick = { designRevisionId: design.approvedRevisionId!, sizeId: 'size_l', colourId: 'colour_white', typeId: 'type_round' };
     await expect(orders.submitSelection(people.nishtha, pick)).rejects.toThrow(/closed/);
     await orders.setSelectionReopened(admin, setId, true);
     await orders.submitSelection(people.nishtha, pick);
@@ -286,5 +286,60 @@ describe('designs, order and export', () => {
     expect(passwordEnc).not.toContain('hunter2');
     expect(decryptSecret(passwordEnc!)).toBe('hunter2-secret');
     expect(JSON.stringify(await db.activity.findMany({ select: { before: true, after: true } }))).not.toContain(passwordEnc);
+  });
+});
+
+describe('T-shirt defaults', () => {
+  const ashaSet = () => db.designSet.findUniqueOrThrow({ where: { employeeId: people.asha.employeeId }, include: { designs: { orderBy: { slot: 'asc' }, include: { currentRevision: true } } } });
+  it('redraws unapproved sets from the new defaults and leaves released ones alone', async () => {
+    const before = await db.design.findMany({ where: { set: { employeeId: people.nishtha.employeeId } }, orderBy: { slot: 'asc' } });
+    const current = await getSetting('designDefaults');
+    await expect(updateSetting(admin, 'designDefaults', { design1: { ...current.design1, headlineFrom: 'fixed', headlineText: '' } })).rejects.toThrow();
+    await expect(updateSetting(admin, 'designDefaults', { design1: { ...current.design1, layout: 'artwork' } })).rejects.toThrow();
+    const colours = { onDark: { ink: '#ffffff', accent: '#ffcc00' }, onLight: { ink: '#101010', accent: '#aa3300' } };
+    await updateSetting(admin, 'designDefaults', { design1: { ...current.design1, layout: 'badge', font: 'serif', colours, headlineFrom: 'fixed', headlineText: 'Team Techsara', footer: '{{first_name}} 2026' } });
+    expect(await designs.applyDefaults(admin)).toBe(2);
+    const set = await ashaSet();
+    expect(set.designs[0].currentRevision).toMatchObject({ number: 2, spec: { layout: 'badge', font: 'serif', colours, text: { headline: 'Team Techsara', footer: 'Asha 2026' } } });
+    expect(await db.design.findMany({ where: { set: { employeeId: people.nishtha.employeeId } }, orderBy: { slot: 'asc' } })).toEqual(before);
+    const entry = await db.activity.findFirstOrThrow({ where: { action: 'settings.designDefaults' } });
+    expect(Object.keys(entry.after as object)).toEqual(['design1']);
+  });
+  it('draws every layout in every lettering without print problems', async () => {
+    const { FONTS } = await import('@/lib/design-spec');
+    const { ORIGINAL_TEMPLATES, specFromTemplate } = await import('@/lib/design-defaults');
+    const words = [{ role: 'strength', value: 'Calm problem solver' }, { role: 'example', value: 'Walked everyone through the fix.' }, { role: 'headline', value: 'Stays cool when everything is on fire' }];
+    const seen = new Set<string>();
+    for (const t of Object.values(ORIGINAL_TEMPLATES)) {
+      for (const font of Object.keys(FONTS) as (keyof typeof FONTS)[]) {
+        const art = await designs.previewDesign(specFromTemplate({ ...t, font }, words, { firstName: 'Asha', team: 'Sakshi Team' }));
+        expect(art.issues.filter((i) => i.level === 'error'), `${t.layout} ${font}`).toEqual([]);
+        seen.add(art.backDark);
+      }
+    }
+    expect(seen.size).toBe(12);
+  });
+  it('enforces fixed design, colour and type on the server, and records the type', async () => {
+    await updateSetting(admin, 'event', { selectionDeadline: null });
+    let set = await ashaSet();
+    await designs.approveSet(admin, set.id, set.designs.map((d) => d.currentRevisionId!));
+    await designs.releaseSets(admin, [set.id]);
+    set = await ashaSet();
+    await expect(updateSetting(admin, 'shirtChoice', { colourOpen: false })).rejects.toThrow();
+    const sizes = await db.shirtSize.findMany();
+    const colours = await db.shirtColour.findMany();
+    await orders.saveShirtOptions(admin, { sizes, colours, types: [{ id: 'type_round', name: 'Round neck', active: true }, { name: 'Oversized', active: true }] });
+    const oversized = await db.shirtType.findFirstOrThrow({ where: { name: 'Oversized' } });
+    await updateSetting(admin, 'shirtChoice', { slot: 1, designOpen: false, colourId: 'colour_white', colourOpen: false, typeId: oversized.id, typeOpen: false });
+    const good = { designRevisionId: set.designs[0].approvedRevisionId!, sizeId: 'size_m', colourId: 'colour_white', typeId: oversized.id };
+    await expect(orders.submitSelection(people.asha, { ...good, designRevisionId: set.designs[1].approvedRevisionId! })).rejects.toThrow(/one design for everyone/);
+    await expect(orders.submitSelection(people.asha, { ...good, colourId: 'colour_navy' })).rejects.toThrow(/not on offer/);
+    await expect(orders.submitSelection(people.asha, { ...good, typeId: 'type_round' })).rejects.toThrow(/not on offer/);
+    await orders.submitSelection(people.asha, good);
+    expect(await db.orderRevision.findFirst({ where: { order: { employeeId: people.asha.employeeId } } })).toMatchObject({ shirtType: 'Oversized', colourName: 'White', designSlot: 1 });
+    // Renaming or removing an option never rewrites an order.
+    await orders.saveShirtOptions(admin, { sizes, colours, types: [{ id: 'type_round', name: 'Round neck', active: true }] });
+    expect(await db.orderRevision.findFirst({ where: { order: { employeeId: people.asha.employeeId } } })).toMatchObject({ shirtType: 'Oversized' });
+    expect((await orders.shirtChoices()).types).toMatchObject({ defaultId: 'type_round', list: [{ id: 'type_round' }] });
   });
 });

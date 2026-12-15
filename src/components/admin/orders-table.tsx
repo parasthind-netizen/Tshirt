@@ -8,7 +8,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { useAction } from '@/components/ui/use-action';
 
 type Row = {
-  id: string; reference: string; employeeId: string; name: string; team: string; design: string; size: string; colour: string; hex: string; submitted: string;
+  id: string; reference: string; employeeId: string; name: string; team: string; design: string; size: string; type: string; colour: string; hex: string; submitted: string;
   status: 'SUBMITTED' | 'EXPORTED' | 'ORDERED' | 'RECEIVED' | 'HANDED_OVER'; label: string; revised: boolean; replaces: string | null; reopened: boolean;
 };
 const TONE = { SUBMITTED: 'warn', EXPORTED: 'accent', ORDERED: 'accent', RECEIVED: 'accent', HANDED_OVER: 'ok' } as const;
@@ -51,20 +51,20 @@ export function OrdersTable({ rows }: { rows: Row[] }) {
       </div>
       <div className="table-wrap">
         <table className="table">
-          <thead><tr><th><input type="checkbox" className="check" aria-label="Select all" checked={!!shown.length && selected.length === shown.length} onChange={(e) => setPicked(e.target.checked ? new Set(shown.map((r) => r.id)) : new Set())} /></th><th>Order</th><th>Employee</th><th>Design</th><th>Size</th><th>Colour</th><th>Submitted</th><th>Status</th></tr></thead>
+          <thead><tr><th><input type="checkbox" className="check" aria-label="Select all" checked={!!shown.length && selected.length === shown.length} onChange={(e) => setPicked(e.target.checked ? new Set(shown.map((r) => r.id)) : new Set())} /></th><th>Order</th><th>Employee</th><th>Design</th><th>Type</th><th>Size</th><th>Colour</th><th>Submitted</th><th>Status</th></tr></thead>
           <tbody>
             {shown.map((r) => (
               <tr key={r.id}>
                 <td><input type="checkbox" className="check" aria-label={`Select ${r.reference}`} checked={picked.has(r.id)} onChange={() => toggle(r.id)} /></td>
                 <td className="tabular whitespace-nowrap font-medium">{r.reference}</td>
                 <td><Link className="hover:underline" href={`/admin/employees/${r.employeeId}`}>{r.name}</Link><span className="block text-[0.875rem] text-muted">{r.team}</span></td>
-                <td>{r.design}</td><td>{r.size}</td>
+                <td>{r.design}</td><td>{r.type || <span className="text-muted">Not recorded</span>}</td><td>{r.size}</td>
                 <td><span className="flex items-center gap-2"><span className="size-4 rounded-full border border-white/40" style={{ background: r.hex }} aria-hidden />{r.colour}</span></td>
                 <td className="tabular whitespace-nowrap">{r.submitted}</td>
                 <td><div className="flex flex-col items-start gap-1"><Pill tone={TONE[r.status]}>{r.label}</Pill>{r.reopened && <Pill tone="warn">Reopened</Pill>}{r.revised && <span className="text-[0.85rem] text-warn">Revised export needed{r.replaces && `, replaces ${r.replaces}`}</span>}</div></td>
               </tr>
             ))}
-            {!shown.length && <tr><td colSpan={8} className="!py-8 text-center text-muted">No orders with this status.</td></tr>}
+            {!shown.length && <tr><td colSpan={9} className="!py-8 text-center text-muted">No orders with this status.</td></tr>}
           </tbody>
         </table>
       </div>

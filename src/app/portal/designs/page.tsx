@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { Live } from '@/components/portal/live';
 import { Empty, Notice } from '@/components/ui/bits';
 import { formatWhen } from '@/lib/dates';
-import { db } from '@/server/db';
+import { shirtChoices } from '@/server/orders';
 import { portalState } from '@/server/portal';
 import { requireEmployee } from '@/server/session';
 import { Picker } from './picker';
@@ -15,20 +15,19 @@ export default async function DesignsPage() {
   if (!s.designs) {
     return <div className="glass"><Live /><Empty title="Your designs aren’t ready yet">They’re made from the feedback a teammate writes about you, once your team completes its circle.</Empty></div>;
   }
-  const [sizes, colours] = await Promise.all([
-    db.shirtSize.findMany({ where: { active: true }, orderBy: { sort: 'asc' }, select: { id: true, label: true } }),
-    db.shirtColour.findMany({ where: { active: true }, orderBy: { sort: 'asc' }, select: { id: true, name: true, hex: true } }),
-  ]);
+  const offer = await shirtChoices();
+  const designs = offer.designOpen ? s.designs : s.designs.filter((d) => d.slot === offer.slot);
   return (
     <>
-      <h1>Choose your T-shirt</h1>
+      <h1>{designs.length > 1 ? 'Choose your T-shirt' : 'Your T-shirt'}</h1>
       <p className="mt-2 max-w-2xl text-muted">
-        Three designs from the words a teammate wrote about you.{s.event.selectionDeadline && s.window.open ? ` Choose by ${formatWhen(s.event.selectionDeadline, s.event.timezone)}.` : ''}
+        {designs.length > 1 ? 'Three designs, made for you.' : 'This design was made for you.'}{s.event.selectionDeadline && s.window.open ? ` Choose by ${formatWhen(s.event.selectionDeadline, s.event.timezone)}.` : ''}
       </p>
       {!s.window.open && <div className="mt-6"><Notice tone="accent">{s.window.reason}</Notice></div>}
       <Picker
-        designs={s.designs} sizes={sizes} colours={colours} canChange={s.window.open}
-        current={s.current && { slot: s.current.designSlot, size: s.current.size, colourName: s.current.colourName, colourHex: s.current.colourHex, reference: s.order!.reference }}
+        designs={designs} sizes={offer.sizes.map(({ id, label }) => ({ id, name: label }))} colours={offer.colours.list.map(({ id, name, hex }) => ({ id, name, hex }))} types={offer.types.list.map(({ id, name }) => ({ id, name }))}
+        defaults={{ slot: offer.slot, colourId: offer.colours.defaultId, typeId: offer.types.defaultId }} canChange={s.window.open}
+        current={s.current && { slot: s.current.designSlot, size: s.current.size, type: s.current.shirtType, colourName: s.current.colourName, reference: s.order!.reference }}
       />
     </>
   );

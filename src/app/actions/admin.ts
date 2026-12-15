@@ -156,6 +156,23 @@ export async function saveShirtOptions(input: orders.ShirtOptions) {
   return asAdmin((actor) => orders.saveShirtOptions(actor, input));
 }
 
+// T-shirt defaults
+export async function saveDesignDefaults(input: Settings['designDefaults']) {
+  return asAdmin(async (actor) => void (await updateSetting(actor, 'designDefaults', { design1: input.design1, design2: input.design2, design3: input.design3 })));
+}
+export async function applyDesignDefaults() {
+  return asAdmin((actor) => designs.applyDefaults(actor));
+}
+export async function saveShirtChoice(input: Settings['shirtChoice']) {
+  return asAdmin(async (actor) => {
+    const [colour, type] = await Promise.all([
+      input.colourId ? db.shirtColour.findFirst({ where: { id: str(input.colourId), active: true } }) : null, input.typeId ? db.shirtType.findFirst({ where: { id: str(input.typeId), active: true } }) : null,
+    ]);
+    if ((input.colourId && !colour) || (input.typeId && !type)) throw new AppError('That default is no longer on offer. Refresh and choose again.');
+    await updateSetting(actor, 'shirtChoice', input);
+  });
+}
+
 // Settings
 export async function saveEvent(patch: Partial<Settings['event']>) {
   return asAdmin(async (actor) => {

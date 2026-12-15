@@ -5,7 +5,7 @@ import { DesignEditor } from '@/components/admin/design-editor';
 import { RawFeedback } from '@/components/admin/raw-feedback';
 import { SetActions } from '@/components/admin/set-actions';
 import { Notice, PageHead, Pill } from '@/components/ui/bits';
-import type { DesignSpec } from '@/lib/design-spec';
+import { designSpecSchema } from '@/lib/design-spec';
 import { formatWhen } from '@/lib/dates';
 import { db } from '@/server/db';
 import { parseIssues } from '@/server/designs';
@@ -44,8 +44,8 @@ export default async function DesignSetPage({ params }: { params: Promise<{ setI
       <DesignEditor
         colours={colours} defaultLogo={{ widthIn: branding.logoWidthIn, offsetXIn: branding.logoOffsetXIn, topIn: branding.logoTopIn }} print={print}
         designs={set.designs.map((d) => ({
-          id: d.id, slot: d.slot, revisionId: d.currentRevisionId!, number: d.currentRevision!.number, spec: d.currentRevision!.spec as DesignSpec, issues: parseIssues(d.currentRevision!.issues),
-          revisions: d.revisions.map((r) => ({ id: r.id, number: r.number, by: r.createdByName, at: formatWhen(r.createdAt, timezone), note: r.note, approved: r.id === d.approvedRevisionId, spec: r.spec as DesignSpec })),
+          id: d.id, slot: d.slot, revisionId: d.currentRevisionId!, number: d.currentRevision!.number, spec: designSpecSchema.parse(d.currentRevision!.spec), issues: parseIssues(d.currentRevision!.issues),
+          revisions: d.revisions.map((r) => ({ id: r.id, number: r.number, by: r.createdByName, at: formatWhen(r.createdAt, timezone), note: r.note, approved: r.id === d.approvedRevisionId, spec: designSpecSchema.parse(r.spec) })),
         }))}
       />
     </>

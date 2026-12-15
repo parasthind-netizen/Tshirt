@@ -7,9 +7,11 @@ const assetPair = z.object({ onDarkId: z.string().nullable(), onLightId: z.strin
 
 export const LAYOUTS = { quote: 'Bold quote', stack: 'Typography stack', badge: 'Badge', artwork: 'Uploaded artwork' } as const;
 export type Layout = keyof typeof LAYOUTS;
+export const FONTS = { display: 'Bold poster', label: 'Condensed', serif: 'Classic serif', serifItalic: 'Italic serif' } as const;
 
 export const designSpecSchema = z.object({
   layout: z.enum(['quote', 'stack', 'badge', 'artwork']),
+  font: z.enum(['display', 'label', 'serif', 'serifItalic']).default('display'),
   text: z.object({
     headline: z.string().trim().max(160),
     support: z.string().trim().max(160),

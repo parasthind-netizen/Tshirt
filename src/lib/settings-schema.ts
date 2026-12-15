@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { HEX, contrast } from './colour';
+import { designTemplateSchema, ORIGINAL_TEMPLATES } from './design-defaults';
 
 const hex = z.string().regex(HEX, 'Use a 6-digit hex colour such as #a9dcff');
 const iso = z.iso.datetime().nullable();
@@ -75,6 +76,25 @@ export const settingsSchemas = {
     playOn: z.enum(['portal', 'reveal', 'both']).default('both'),
     volume: z.number().int().min(0).max(100).default(35),
   }),
+  // One key per design, so the activity log names the design that changed.
+  // prefault, not default: defaults must be parsed too, or their key order reads as an edit.
+  designDefaults: z.object({
+    design1: designTemplateSchema.prefault(ORIGINAL_TEMPLATES.design1),
+    design2: designTemplateSchema.prefault(ORIGINAL_TEMPLATES.design2),
+    design3: designTemplateSchema.prefault(ORIGINAL_TEMPLATES.design3),
+  }),
+  shirtChoice: z
+    .object({
+      slot: z.number().int().min(1).max(3).nullable().default(null),
+      colourId: z.string().nullable().default(null),
+      typeId: z.string().nullable().default(null),
+      designOpen: z.boolean().default(true),
+      colourOpen: z.boolean().default(true),
+      typeOpen: z.boolean().default(true),
+    })
+    .refine((c) => c.designOpen || c.slot, 'Choose a default design before you fix it for everyone.')
+    .refine((c) => c.colourOpen || c.colourId, 'Choose a default colour before you fix it for everyone.')
+    .refine((c) => c.typeOpen || c.typeId, 'Choose a default shirt type before you fix it for everyone.'),
   print: z.object({
     frontWidthIn: z.number().min(4).max(20).default(12),
     frontHeightIn: z.number().min(4).max(24).default(16),

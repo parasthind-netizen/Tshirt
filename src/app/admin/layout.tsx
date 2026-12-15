@@ -1,4 +1,4 @@
-import { Activity, CalendarCog, LayoutDashboard, Link2, Mail, Music, Package, Shirt, Users, UsersRound } from 'lucide-react';
+import { Activity, CalendarCog, LayoutDashboard, Link2, Mail, Music, Package, Palette, Shirt, Users, UsersRound } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Brand } from '@/components/brand';
 import { NavLink } from '@/components/nav-link';
@@ -8,7 +8,7 @@ import { getSetting } from '@/server/settings';
 
 const SECTIONS = [
   ['/admin', 'Overview', LayoutDashboard], ['/admin/employees', 'Employees', Users], ['/admin/teams', 'Departments & Teams', UsersRound], ['/admin/chains', 'Feedback Chains', Link2],
-  ['/admin/designs', 'Designs', Shirt], ['/admin/orders', 'Shirt Orders', Package], ['/admin/email', 'Email & Templates', Mail], ['/admin/branding', 'Branding & Music', Music],
+  ['/admin/shirts', 'T-shirt Defaults', Palette], ['/admin/designs', 'Designs', Shirt], ['/admin/orders', 'Shirt Orders', Package], ['/admin/email', 'Email & Templates', Mail], ['/admin/branding', 'Branding & Music', Music],
   ['/admin/settings', 'Event Settings', CalendarCog], ['/admin/activity', 'Activity', Activity],
 ] as const;
 

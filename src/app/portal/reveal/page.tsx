@@ -26,7 +26,7 @@ export default async function RevealPage() {
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1>Made for you, {user.name.split(' ')[0]}</h1>
-          <p className="mt-1.5 text-muted">Design {current.designSlot}, size {current.size}, {current.colourName}. Order {order.reference} is saved.</p>
+          <p className="mt-1.5 text-muted">Design {current.designSlot}, {current.shirtType && `${current.shirtType}, `}size {current.size}, {current.colourName}. Order {order.reference} is saved.</p>
         </div>
         {window.open && <Link href="/portal/designs" className="btn btn-quiet">Change my choice</Link>}
       </div>

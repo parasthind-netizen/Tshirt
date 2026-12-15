@@ -71,7 +71,7 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
             <div>
               <Facts className="grid grid-cols-2 gap-x-5 gap-y-4" items={[
                 ['Order', revisionRef(order.reference, now.number)], ['Status', <Pill tone={order.needsRevisedExport ? 'warn' : 'ok'}>{STATUS_LABEL[order.status]}</Pill>],
-                ['Design', `Design ${now.designSlot}, revision ${now.designRevision.number}`], ['Size', now.size],
+                ['Design', `Design ${now.designSlot}, revision ${now.designRevision.number}`], ['Size', now.size], ['Shirt type', now.shirtType || 'Not recorded'],
                 ['Colour', <span className="flex items-center gap-2"><span className="size-4 rounded-full border border-white/40" style={{ background: now.colourHex }} aria-hidden />{now.colourName}</span>], ['Submitted', formatWhen(now.submittedAt, tz)],
               ]} />
               {order.needsRevisedExport && <p className="mt-4 text-warn">The vendor has an earlier version. Create a revised export.</p>}
@@ -79,7 +79,7 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
                 <div className="mt-5 border-t border-line pt-4">
                   <p className="hint mb-1.5">Earlier versions</p>
                   <ul className="space-y-1 text-[0.925rem]">
-                    {order.revisions.slice(1).map((r) => <li key={r.id}>{revisionRef(order.reference, r.number)}: design {r.designSlot}, {r.size}, {r.colourName}{r.exports.length ? `, in export ${r.exports.map((x) => x.batch.number).join(', ')}` : ''}</li>)}
+                    {order.revisions.slice(1).map((r) => <li key={r.id}>{revisionRef(order.reference, r.number)}: design {r.designSlot}, {r.shirtType && `${r.shirtType}, `}{r.size}, {r.colourName}{r.exports.length ? `, in export ${r.exports.map((x) => x.batch.number).join(', ')}` : ''}</li>)}
                   </ul>
                 </div>
               )}

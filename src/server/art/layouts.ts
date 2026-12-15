@@ -50,20 +50,20 @@ function fit(font: FontName, text: string, box: Box, max: number, min: number, l
 
 const fill = (colour: string, d: string) => (d ? `<path fill="${colour}" d="${d}"/>` : '');
 
-export function quote(text: Text, box: Box, c: Ink): Drawing {
+export function quote(text: Text, box: Box, c: Ink, face: FontName): Drawing {
   const issues: Issue[] = [];
   const head = text.headline.toUpperCase();
   const markSize = 420;
   const markHeight = 165;
   const leading = 1.13;
-  const fitted = fit('display', head, { w: box.w, h: box.h * 0.6 }, 250, 62, leading);
+  const fitted = fit(face, head, { w: box.w, h: box.h * 0.6 }, 250, 62, leading);
   if (fitted.overflow) issues.push(overflow('headline'));
-  const cap = capHeight('display');
+  const cap = capHeight(face);
 
   let body = fill(c.accent, linePath({ font: 'serif', text: '“', size: markSize, x: -14, y: 298 }));
   let y = markHeight + 30 + fitted.size * cap;
   for (const line of fitted.lines) {
-    body += fill(c.ink, linePath({ font: 'display', text: line, size: fitted.size, x: 0, y }));
+    body += fill(c.ink, linePath({ font: face, text: line, size: fitted.size, x: 0, y }));
     y += fitted.size * leading;
   }
   y += -fitted.size * leading + 62;
@@ -89,8 +89,8 @@ export function quote(text: Text, box: Box, c: Ink): Drawing {
 }
 
 /** Split words into n consecutive groups with the most even widths. */
-function balance(words: string[], n: number) {
-  const width = (i: number, j: number) => measure('display', words.slice(i, j).join(' '));
+function balance(words: string[], n: number, face: FontName) {
+  const width = (i: number, j: number) => measure(face, words.slice(i, j).join(' '));
   const ideal = width(0, words.length) / n;
   const best: { cost: number; cut: number }[][] = Array.from({ length: n + 1 }, () => []);
   best[0][0] = { cost: 0, cut: 0 };
@@ -113,17 +113,17 @@ function balance(words: string[], n: number) {
   return lines;
 }
 
-export function stack(text: Text, box: Box, c: Ink): Drawing {
+export function stack(text: Text, box: Box, c: Ink, face: FontName): Drawing {
   const issues: Issue[] = [];
   const words = text.headline.toUpperCase().split(/\s+/).filter(Boolean);
   const gap = 34;
   const room = box.h * 0.68;
-  const fontFor = (i: number): FontName => (i % 2 ? 'label' : 'display');
+  const fontFor = (i: number): FontName => (i % 2 ? (face === 'label' ? 'display' : 'label') : face);
 
   // Every line is set to the full measure, so the number of lines decides the block height.
   let best: { lines: { text: string; font: FontName; size: number }[]; height: number } | undefined;
   for (let n = 1; n <= Math.min(7, words.length); n++) {
-    const lines = balance(words, n).map((t, i) => {
+    const lines = balance(words, n, face).map((t, i) => {
       const font = fontFor(i);
       return { text: t, font, size: Math.min(560, box.w / measure(font, t)) };
     });
@@ -131,8 +131,8 @@ export function stack(text: Text, box: Box, c: Ink): Drawing {
     if (height <= room && (!best || height > best.height)) best = { lines, height };
   }
   if (!best && words.length) {
-    const size = box.w / measure('display', words.join(' '));
-    best = { lines: [{ text: words.join(' '), font: 'display', size: Math.min(size, room) }], height: room };
+    const size = box.w / measure(face, words.join(' '));
+    best = { lines: [{ text: words.join(' '), font: face, size: Math.min(size, room) }], height: room };
   }
   const lines = best?.lines ?? [];
   if (lines.some((l) => l.size < 60)) issues.push(overflow('headline'));
@@ -173,7 +173,7 @@ const star = (x: number, y: number, r: number) =>
     return `${(x + Math.cos(a) * q).toFixed(2)} ${(y + Math.sin(a) * q).toFixed(2)}`;
   }).join('L')}Z`;
 
-export function badge(text: Text, box: Box, c: Ink): Drawing {
+export function badge(text: Text, box: Box, c: Ink, face: FontName): Drawing {
   const issues: Issue[] = [];
   const size = Math.min(box.w, box.h);
   const r = size / 2;
@@ -204,19 +204,19 @@ export function badge(text: Text, box: Box, c: Ink): Drawing {
 
   // Largest headline whose every line stays inside the inner circle, not just its bounding box.
   const copy = text.headline.toUpperCase();
-  const cap = capHeight('display');
+  const cap = capHeight(face);
   const usable = inner - 46;
   const ornament = 60;
   let chosen: { lines: string[]; size: number } | undefined;
   for (let s = 260; s >= 48 && !chosen; s -= 4) {
     for (const width of [1.75, 1.6, 1.4, 1.2, 1]) {
-      const { lines, broke } = wrap('display', copy, s, usable * width);
+      const { lines, broke } = wrap(face, copy, s, usable * width);
       const leading = s * 1.12;
       const total = (lines.length - 1) * leading + s * cap;
       const inside = lines.every((line, i) => {
         const top = -total / 2 + i * leading;
         const reach = Math.max(Math.abs(top), Math.abs(top + s * cap));
-        return reach < usable - ornament * 0.5 && (measure('display', line) * s) / 2 <= Math.sqrt(usable ** 2 - reach ** 2);
+        return reach < usable - ornament * 0.5 && (measure(face, line) * s) / 2 <= Math.sqrt(usable ** 2 - reach ** 2);
       });
       if (!broke && inside) {
         chosen = { lines, size: s };
@@ -226,12 +226,12 @@ export function badge(text: Text, box: Box, c: Ink): Drawing {
   }
   if (!chosen) {
     issues.push(overflow('headline'));
-    chosen = { lines: wrap('display', copy, 48, usable * 1.4).lines, size: 48 };
+    chosen = { lines: wrap(face, copy, 48, usable * 1.4).lines, size: 48 };
   }
   const { lines, size: s } = chosen;
   const total = (lines.length - 1) * s * 1.12 + s * cap;
   lines.forEach((line, i) => {
-    body += fill(c.ink, linePath({ font: 'display', text: line, size: s, x: cx, y: r - total / 2 + s * cap + i * s * 1.12, align: 'middle' }));
+    body += fill(c.ink, linePath({ font: face, text: line, size: s, x: cx, y: r - total / 2 + s * cap + i * s * 1.12, align: 'middle' }));
   });
   const free = usable - total / 2;
   if (free > 110) {

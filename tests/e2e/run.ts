@@ -252,13 +252,37 @@ try {
   await a.waitForTimeout(1500);
   await shot(a, '10-branding');
 
+  console.log('\n6b. T-shirt defaults');
+  await a.goto('/admin/shirts');
+  await a.getByRole('img', { name: 'Preview of this default design' }).waitFor();
+  await a.getByRole('tab', { name: 'Design 3' }).click();
+  await a.getByLabel('Lettering').selectOption({ label: 'Classic serif' });
+  await a.getByRole('button', { name: 'Save default designs' }).click();
+  await a.getByText('Default designs saved.').waitFor();
+  await a.getByRole('button', { name: 'Apply to 3 existing draft sets' }).click();
+  await a.getByRole('button', { name: 'Apply to drafts' }).click();
+  await a.getByText('Drafts now use the default designs.').waitFor();
+  ok((await q('SELECT r.spec FROM "Design" d JOIN "DesignRevision" r ON r.id = d."currentRevisionId" WHERE d.slot = 3')).every((x) => x.spec.font === 'serif'), 'the new default lettering reached every draft');
+  await a.getByRole('button', { name: 'Add shirt type' }).click();
+  await a.getByLabel('Shirt type 2').fill('Oversized');
+  await a.getByRole('button', { name: 'Save options' }).click();
+  await a.getByText('Shirt options saved.').waitFor();
+  await a.getByLabel('Default colour').selectOption({ label: 'Navy' });
+  await a.getByRole('button', { name: 'Save employee choices' }).click();
+  await a.getByText('Employee choices saved.').waitFor();
+  await a.reload();
+  ok((await a.getByLabel('Default colour').evaluate((el: HTMLSelectElement) => el.selectedOptions[0]?.text)) === 'Navy', 'choices made right after saving shirt options are kept');
+  await a.getByRole('img', { name: 'Preview of this default design' }).waitFor();
+  await a.waitForTimeout(600);
+  await shot(a, '10b-shirt-defaults');
+
   await a.goto(`/admin/designs/${set.id}`);
   await a.getByRole('tab', { name: 'Design 2' }).click();
   await a.getByLabel('Headline').fill('Calm under fire');
   await a.getByText('Unsaved preview').waitFor();
   await shot(a, '11-design-editor');
   await a.getByRole('button', { name: 'Save new revision' }).click();
-  await a.getByText('Revision 3', { exact: true }).waitFor();
+  await a.getByText('Revision 4', { exact: true }).waitFor();
   await a.getByRole('button', { name: 'Approve all three' }).click();
   await a.getByRole('button', { name: 'Release to employee' }).click();
   await a.getByText('Released. The employee gets an email.').waitFor();
@@ -271,7 +295,8 @@ try {
   await loaded(n, '[role=radio] img', 6);
   await n.getByRole('radio', { name: 'Design 2' }).click();
   await n.getByLabel('Size', { exact: true }).selectOption({ label: 'M' });
-  await n.getByLabel('Colour', { exact: true }).selectOption({ label: 'Navy' });
+  ok((await n.getByLabel('Colour', { exact: true }).evaluate((el: HTMLSelectElement) => el.selectedOptions[0]?.text)) === 'Navy', 'the default colour is chosen in advance');
+  await n.getByLabel('Shirt type').selectOption({ label: 'Oversized' });
   await n.waitForTimeout(300);
   await shot(n, '12-choose');
   await n.getByRole('button', { name: 'Review my T-shirt' }).click();
@@ -344,7 +369,7 @@ try {
   await a.goto(`/admin/employees/${nishthaId}`);
   const chosen = a.getByTestId('chosen-shirt');
   const facts = await chosen.innerText();
-  ok(['Design 2, revision 3', 'Navy', order.reference].every((t) => facts.includes(t)) && /\nM\n/.test(facts) && /20\d\d, \d+:\d\d [ap]m IST/.test(facts), 'design, size, colour and timestamp are visible to the admin');
+  ok(['Design 2, revision 4', 'Oversized', 'Navy', order.reference].every((t) => facts.includes(t)) && /\nM\n/.test(facts) && /20\d\d, \d+:\d\d [ap]m IST/.test(facts), 'design, size, colour and timestamp are visible to the admin');
   const actions = await a.getByTestId('employee-activity').locator('li').evaluateAll((all) => all.map((li) => li.getAttribute('data-action')));
   const expected = ['roster.added', 'employee.registered', 'auth.signed_in', 'turn.opened', 'feedback.submitted', 'feedback.received', 'design.created', 'design.edited', 'design.approved', 'design.released', 'order.submitted', 'reveal.played', 'email.sent'];
   ok(expected.every((e) => actions.includes(e)), `the timeline covers ${expected.length} event types; missing: ${expected.filter((e) => !actions.includes(e)).join() || 'none'}`);
@@ -359,7 +384,7 @@ try {
   const zip = unzipSync(new Uint8Array(await (await admin.context.request.get((await download.getAttribute('href'))!)).body()));
   ok(Object.keys(zip).length === 6, 'the ZIP has the order sheet, notes, two print files and two mockups');
   const sheet = strFromU8(zip['orders.csv']);
-  ok(sheet.includes(`${order.reference},1,,D2-r3,Navy,#1b2a4a,M,1`), 'the order sheet matches the selection and artwork revision');
+  ok(sheet.includes(`${order.reference},1,,D2-r4,Oversized,Navy,#1b2a4a,M,1`), 'the order sheet matches the selection and artwork revision');
   ok(!/@techsara|Nishtha|talked everyone/.test(sheet + strFromU8(zip['README.txt'])), 'no names, emails or raw feedback in the sheet');
   const back = zip[`print/${order.reference}-R1_back.png`];
   const meta = await sharp(back).metadata();
@@ -373,7 +398,7 @@ try {
 
   console.log('\nEvery admin page, desktop and mobile');
   const phone = await person({ ...phoneView, storageState: await admin.context.storageState() });
-  for (const path of ['/admin', '/admin/employees', '/admin/teams', '/admin/chains', '/admin/designs', '/admin/orders', '/admin/email', '/admin/branding', '/admin/settings', '/admin/activity', `/admin/designs/${set.id}`]) {
+  for (const path of ['/admin', '/admin/employees', '/admin/teams', '/admin/chains', '/admin/shirts', '/admin/designs', '/admin/orders', '/admin/email', '/admin/branding', '/admin/settings', '/admin/activity', `/admin/designs/${set.id}`]) {
     for (const [p, kind] of [[a, 'desktop'], [phone.page, 'mobile']] as const) {
       await p.goto(path);
       await p.getByRole('heading', { level: 1 }).waitFor();
@@ -389,6 +414,18 @@ try {
     if (path === '/admin' || path === '/admin/orders') await shot(phone.page, `20${path.replaceAll('/', '-')}-mobile`);
   }
   await phone.context.close();
+
+  console.log('\nFixed choices');
+  await a.goto('/admin/shirts');
+  await a.getByLabel('Default design', { exact: true }).selectOption({ label: 'Design 2' });
+  await a.getByLabel('Employees can change the design').uncheck();
+  await a.getByLabel('Employees can change the colour').uncheck();
+  await a.getByRole('button', { name: 'Save employee choices' }).click();
+  await a.getByText('Employee choices saved.').waitFor();
+  await n.goto('/portal/designs');
+  await loaded(n, '[role=radio] img', 2);
+  ok((await n.getByLabel('Colour', { exact: true }).count()) === 0 && (await n.getByLabel('Size', { exact: true }).count()) === 1, 'the employee sees one design and a fixed colour, and still picks a size');
+  await shot(n, '21-fixed-choices');
   ok(!problems.length, `no browser errors${problems.length ? `:\n${[...new Set(problems)].join('\n')}` : ''}`);
   console.log(`\n${passed} checks passed. Screenshots: ${OUT}`);
 } catch (error) {

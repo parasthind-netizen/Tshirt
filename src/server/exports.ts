@@ -93,7 +93,7 @@ async function build(batchId: string) {
       if (failed) throw failed;
       if (sink.writableNeedDrain) await once(sink, 'drain');
     };
-    const rows: unknown[][] = [['Order reference', 'Order revision', 'Replaces', 'Artwork revision', 'Shirt colour', 'Colour hex', 'Size', 'Quantity', 'Front print file', 'Back print file', 'Front mockup', 'Back mockup', 'Front SHA-256', 'Back SHA-256']];
+    const rows: unknown[][] = [['Order reference', 'Order revision', 'Replaces', 'Artwork revision', 'Shirt type', 'Shirt colour', 'Colour hex', 'Size', 'Quantity', 'Front print file', 'Back print file', 'Front mockup', 'Back mockup', 'Front SHA-256', 'Back SHA-256']];
     for (const { orderRevision: r, replaces } of items) {
       const ref = revisionRef(r.order.reference, r.number);
       const art = r.designRevision;
@@ -112,7 +112,7 @@ async function build(batchId: string) {
       for (const [svg, side, name] of [[front, 'front', files.frontMock], [back, 'back', files.backMock]] as const) {
         await add(name, await (await composeMockup(svg, side, r.colourHex, 1.5)).flatten({ background: '#eef2f6' }).jpeg({ quality: 88 }).toBuffer());
       }
-      rows.push([r.order.reference, r.number, replaces ?? '', `D${art.design.slot}-r${art.number}`, r.colourName, r.colourHex, r.size, r.quantity, files.front, files.back, files.frontMock, files.backMock, sha256(frontPng), sha256(backPng)]);
+      rows.push([r.order.reference, r.number, replaces ?? '', `D${art.design.slot}-r${art.number}`, r.shirtType, r.colourName, r.colourHex, r.size, r.quantity, files.front, files.back, files.frontMock, files.backMock, sha256(frontPng), sha256(backPng)]);
     }
     await add('orders.csv', strToU8(toCsv(rows)));
     await add('README.txt', strToU8([

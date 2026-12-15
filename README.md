@@ -73,9 +73,10 @@ Later releases: [deploy/update.sh](deploy/update.sh), which needs sudo rights to
 ## Before the real event
 
 1. **Branding & Music**: upload the site logo, the print logo for dark and light shirts, and the music track.
-2. **Event Settings**: set the order cutoff, vendor print size and DPI, and the shirt sizes and colours your vendor stocks.
-3. **Email & Templates**: save the SMTP server and send a test.
-4. **Employees**: import the roster.
+2. **T-shirt Defaults**: set the three default designs, the shirt types, sizes and colours your vendor stocks, and what employees can change.
+3. **Event Settings**: set the order cutoff, and the vendor’s print size and DPI.
+4. **Email & Templates**: save the SMTP server and send a test.
+5. **Employees**: import the roster.
 
 Set print size and logos before approving designs. Approved artwork is frozen, so later changes apply only to new revisions.
 
@@ -83,6 +84,8 @@ Set print size and logos before approving designs. Approved artwork is frozen, s
 
 - **One turn at a time.** A database index allows only one open turn per chain, and each submission locks the chain. Reopening an earlier turn pauses the open one, which then gets a fresh deadline.
 - **Frozen artwork.** Each design revision stores its own outlined vector sheets. Cards, the confirmation, the 3D texture and vendor files are all made from those same files.
+- **Default designs.** Changes apply to new designs, and to unapproved drafts if you choose Apply. Approved, released and ordered artwork never changes by itself.
+- **Shirt types.** The type is recorded on the order and vendor sheet. Pictures and the 3D reveal always show a round-neck shirt.
 - **Orders.** Every submission is a new order revision. Changing an exported order flags it, and the next ZIP names the revision it replaces. Once marked Ordered, only an admin can reopen it.
 - **Who can read feedback.** Its author, and admins with “Can read feedback”. Each opening is logged. Designs contain excerpts, so any admin can see the printed words.
 - **Email.** Codes send immediately and are never stored or logged. Event emails are queued, tried up to five times, and sent once. If a send is interrupted and the outcome is unknown, it is marked failed for an admin to retry rather than risk a duplicate.

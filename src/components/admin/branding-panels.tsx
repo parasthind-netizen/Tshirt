@@ -82,7 +82,7 @@ export function PrintLogoPanel({ dark, light, colours, print, drafts, released, 
   useEffect(() => {
     const id = ++request.current;
     const spec: DesignSpec = {
-      layout: 'quote', text: { headline: 'Preview', support: '', footer: '' }, colours: DEFAULT_COLOURS, placement: { xIn: 0, yIn: 0, scale: 1 },
+      layout: 'quote', font: 'display', text: { headline: 'Preview', support: '', footer: '' }, colours: DEFAULT_COLOURS, placement: { xIn: 0, yIn: 0, scale: 1 },
       logo: { widthIn: form.logoWidthIn, offsetXIn: form.logoOffsetXIn, topIn: form.logoTopIn }, backArtwork: null, frontArtwork: null,
     };
     const timer = setTimeout(async () => {

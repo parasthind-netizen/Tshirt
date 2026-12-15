@@ -9,8 +9,8 @@ export async function sendFeedback(input: { turnId: string; recipientId: string;
     return submitFeedback(user, { turnId: str(input?.turnId), recipientId: str(input?.recipientId), answers });
   });
 }
-export async function submitShirt(input: { designRevisionId: string; sizeId: string; colourId: string }) {
-  return asEmployee((user) => submitSelection(user, { designRevisionId: str(input?.designRevisionId), sizeId: str(input?.sizeId), colourId: str(input?.colourId) }));
+export async function submitShirt(input: { designRevisionId: string; sizeId: string; colourId: string; typeId: string }) {
+  return asEmployee((user) => submitSelection(user, { designRevisionId: str(input?.designRevisionId), sizeId: str(input?.sizeId), colourId: str(input?.colourId), typeId: str(input?.typeId) }));
 }
 export async function recordReveal(mode: '3d' | 'static') {
   return asEmployee((user) => logReveal(user, mode === '3d' ? '3d' : 'static'));

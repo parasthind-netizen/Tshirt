@@ -13,9 +13,19 @@ function show(value: unknown, tz: string): string {
   return /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(text) ? formatWhen(text, tz) : text;
 }
 
+const plain = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** Open nested records one level at a time until only the values that differ are left. */
+function narrow(b: Record<string, unknown>, a: Record<string, unknown>): [Record<string, unknown>, Record<string, unknown>] {
+  for (;;) {
+    const key = Object.keys(b).find((k) => plain(b[k]) && plain(a[k]));
+    if (!key) return [b, a];
+    const open = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).flatMap(([k, v]) => (k === key ? Object.entries(v as object).map(([n, x]) => [`${key} ${n}`, x]) : [[k, v]])));
+    [b, a] = [open(b), open(a)];
+  }
+}
+
 function Changes({ before, after, tz }: { before: unknown; after: unknown; tz: string }) {
-  const b = (before ?? {}) as Record<string, unknown>;
-  const a = (after ?? {}) as Record<string, unknown>;
+  const [b, a] = narrow((before ?? {}) as Record<string, unknown>, (after ?? {}) as Record<string, unknown>);
   const keys = [...new Set([...Object.keys(b), ...Object.keys(a)])].filter((k) => JSON.stringify(b[k]) !== JSON.stringify(a[k]));
   if (!keys.length) return null;
   return (

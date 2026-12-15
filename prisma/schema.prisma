@@ -318,6 +318,13 @@ model ShirtColour {
   active Boolean     @default(true)
 }
 
+model ShirtType {
+  id     String  @id @default(cuid())
+  name   String  @unique
+  sort   Int     @default(0)
+  active Boolean @default(true)
+}
+
 enum OrderStatus {
   SUBMITTED
   EXPORTED
@@ -349,6 +356,7 @@ model OrderRevision {
   designSlot       Int
   designRevision   DesignRevision @relation(fields: [designRevisionId], references: [id])
   designRevisionId String
+  shirtType        String         @default("") // empty on orders placed before types existed
   size             String
   colourName       String
   colourHex        String

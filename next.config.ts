@@ -11,7 +11,7 @@ const config: NextConfig = {
   poweredByHeader: false,
   agentRules: false,
   serverExternalPackages: ['sharp', 'opentype.js', 'pg', 'nodemailer', 'read-excel-file', '@prisma/adapter-pg'],
-  experimental: { serverActions: { bodySizeLimit: '26mb' } },
+  experimental: { agentUpgrade: false, serverActions: { bodySizeLimit: '26mb' } },
   async headers() {
     return [{ source: '/(.*)', headers: securityHeaders }];
   },

@@ -29,6 +29,10 @@ npm run demo:seed -- --complete    # the same, with the chain finished and desig
 
 Employees sign in at `/login` with their roster email. Read the code in the local inbox. `demo:seed` refuses to run against a remote database, in production, or without the mail catcher.
 
+To let colleagues on the same office network open it, run `npm run lan` instead of `npm run dev`. It makes a production build and prints the address to share. If the computer has several addresses, name one: `npm run lan -- 192.168.8.213`. Only the website is shared; the database and test inbox stay on your computer. The connection is plain HTTP, so use it for trials and deploy with HTTPS for the real event.
+
+The test inbox is private on purpose: anyone who can read it can sign in as anyone. Until real email is set up, only you can see the codes. To send real codes, save the SMTP server under Email & Templates, set `MAIL_CATCHER_URL=""` in `.env`, and restart.
+
 To use your own Postgres, set `DATABASE_URL` in `.env`.
 
 ## Checks

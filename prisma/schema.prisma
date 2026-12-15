@@ -1,0 +1,458 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────── People and access ─────────────
+
+enum Role {
+  EMPLOYEE
+  ADMIN
+}
+
+model User {
+  id                String    @id @default(cuid())
+  email             String    @unique
+  name              String
+  role              Role      @default(EMPLOYEE)
+  canReviewFeedback Boolean   @default(false)
+  active            Boolean   @default(true)
+  lastLoginAt       DateTime?
+  createdAt         DateTime  @default(now())
+  employee          Employee? @relation(fields: [employeeId], references: [id])
+  employeeId        String?   @unique
+  sessions          Session[]
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+enum OtpPurpose {
+  REGISTRATION
+  LOGIN
+  ADMIN_LINK
+}
+
+model OtpCode {
+  id         String     @id @default(cuid())
+  email      String
+  purpose    OtpPurpose
+  codeHash   String
+  payload    Json?
+  attempts   Int        @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime   @default(now())
+
+  @@index([email, purpose, createdAt])
+}
+
+model RateEvent {
+  id        BigInt   @id @default(autoincrement())
+  key       String
+  createdAt DateTime @default(now())
+
+  @@index([key, createdAt])
+}
+
+model Department {
+  id        String     @id @default(cuid())
+  name      String
+  nameKey   String     @unique
+  teams     Team[]
+  employees Employee[]
+}
+
+model Team {
+  id           String        @id @default(cuid())
+  name         String
+  nameKey      String
+  department   Department    @relation(fields: [departmentId], references: [id])
+  departmentId String
+  archived     Boolean       @default(false)
+  createdAt    DateTime      @default(now())
+  employees    Employee[]
+  chains       Chain[]
+  requests     TeamRequest[]
+
+  @@unique([departmentId, nameKey])
+}
+
+model Employee {
+  id                String        @id @default(cuid())
+  employeeCode      String?       @unique
+  fullName          String
+  email             String        @unique
+  department        Department?   @relation(fields: [departmentId], references: [id])
+  departmentId      String?
+  team              Team?         @relation(fields: [teamId], references: [id])
+  teamId            String?
+  active            Boolean       @default(true)
+  registeredAt      DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  user              User?
+  teamRequests      TeamRequest[]
+  turnsGiven        ChainTurn[]   @relation("author")
+  turnsReceived     ChainTurn[]   @relation("recipient")
+  feedbackGiven     Feedback[]    @relation("feedbackAuthor")
+  feedbackReceived  Feedback[]    @relation("feedbackRecipient")
+  designSet         DesignSet?
+  order             ShirtOrder?
+  activity          Activity[]
+  emails            EmailMessage[]
+
+  @@index([teamId])
+}
+
+enum TeamRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUPERSEDED
+}
+
+model TeamRequest {
+  id            String            @id @default(cuid())
+  employee      Employee          @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  employeeId    String
+  requestedName String
+  reason        String // NEW_TEAM | CONFLICT
+  status        TeamRequestStatus @default(PENDING)
+  resolvedTeam  Team?             @relation(fields: [resolvedTeamId], references: [id])
+  resolvedTeamId String?
+  decidedById   String?
+  decidedAt     DateTime?
+  createdAt     DateTime          @default(now())
+
+  @@index([status])
+}
+
+// ───────────── Feedback chains ─────────────
+
+enum ChainStatus {
+  DRAFT
+  SCHEDULED
+  ACTIVE
+  COMPLETE
+  CANCELLED
+}
+
+model Chain {
+  id                  String      @id @default(cuid())
+  team                Team        @relation(fields: [teamId], references: [id])
+  teamId              String
+  status              ChainStatus @default(DRAFT)
+  memberOrder         String[]
+  questions           Json?
+  turnDurationMinutes Int
+  scheduledAt         DateTime?
+  publishedAt         DateTime?
+  completedAt         DateTime?
+  designsGeneratedAt  DateTime?
+  createdAt           DateTime    @default(now())
+  turns               ChainTurn[]
+  designSets          DesignSet[]
+
+  @@index([status])
+}
+
+enum TurnStatus {
+  PENDING
+  OPEN
+  SUBMITTED
+  CANCELLED
+}
+
+model ChainTurn {
+  id                String     @id @default(cuid())
+  chain             Chain      @relation(fields: [chainId], references: [id], onDelete: Cascade)
+  chainId           String
+  position          Int
+  author            Employee   @relation("author", fields: [authorId], references: [id])
+  authorId          String
+  recipient         Employee   @relation("recipient", fields: [recipientId], references: [id])
+  recipientId       String
+  status            TurnStatus @default(PENDING)
+  openCount         Int        @default(0)
+  openedAt          DateTime?
+  deadlineAt        DateTime?
+  submittedAt       DateTime?
+  overdueNotifiedAt DateTime?
+  feedback          Feedback[]
+
+  @@index([chainId, position])
+  @@index([status, deadlineAt])
+}
+
+model Feedback {
+  id          String      @id @default(cuid())
+  turn        ChainTurn   @relation(fields: [turnId], references: [id])
+  turnId      String
+  revision    Int         @default(1)
+  current     Boolean     @default(true)
+  author      Employee    @relation("feedbackAuthor", fields: [authorId], references: [id])
+  authorId    String
+  recipient   Employee    @relation("feedbackRecipient", fields: [recipientId], references: [id])
+  recipientId String
+  answers     Json // [{ id, prompt, role, value }]
+  submittedAt DateTime    @default(now())
+  designSets  DesignSet[]
+
+  @@unique([turnId, revision])
+}
+
+// ───────────── Designs ─────────────
+
+enum DesignSetStatus {
+  DRAFT
+  APPROVED
+  RELEASED
+}
+
+model DesignSet {
+  id                String          @id @default(cuid())
+  employee          Employee        @relation(fields: [employeeId], references: [id])
+  employeeId        String          @unique
+  chain             Chain           @relation(fields: [chainId], references: [id])
+  chainId           String
+  feedback          Feedback        @relation(fields: [feedbackId], references: [id])
+  feedbackId        String
+  status            DesignSetStatus @default(DRAFT)
+  feedbackChanged   Boolean         @default(false)
+  selectionReopened Boolean         @default(false)
+  approvedAt        DateTime?
+  releasedAt        DateTime?
+  createdAt         DateTime        @default(now())
+  designs           Design[]
+}
+
+model Design {
+  id                 String           @id @default(cuid())
+  set                DesignSet        @relation(fields: [setId], references: [id], onDelete: Cascade)
+  setId              String
+  slot               Int
+  currentRevision    DesignRevision?  @relation("current", fields: [currentRevisionId], references: [id])
+  currentRevisionId  String?          @unique
+  approvedRevision   DesignRevision?  @relation("approved", fields: [approvedRevisionId], references: [id])
+  approvedRevisionId String?          @unique
+  revisions          DesignRevision[] @relation("revisions")
+
+  @@unique([setId, slot])
+}
+
+model DesignRevision {
+  id              String          @id @default(cuid())
+  design          Design          @relation("revisions", fields: [designId], references: [id], onDelete: Cascade)
+  designId        String
+  number          Int
+  spec            Json
+  issues          Json // [{ level, code, message }]
+  frontDark       Asset           @relation("frontDark", fields: [frontDarkId], references: [id])
+  frontDarkId     String
+  frontLight      Asset           @relation("frontLight", fields: [frontLightId], references: [id])
+  frontLightId    String
+  backDark        Asset           @relation("backDark", fields: [backDarkId], references: [id])
+  backDarkId      String
+  backLight       Asset           @relation("backLight", fields: [backLightId], references: [id])
+  backLightId     String
+  note            String?
+  createdByName   String
+  createdAt       DateTime        @default(now())
+  currentFor      Design?         @relation("current")
+  approvedFor     Design?         @relation("approved")
+  orderRevisions  OrderRevision[]
+
+  @@unique([designId, number])
+}
+
+model Asset {
+  id          String   @id @default(cuid())
+  kind        String // LOGO | MUSIC | ARTWORK | ART_SVG | EXPORT
+  key         String   @unique
+  mime        String
+  size        Int
+  sha256      String
+  filename    String?
+  width       Int?
+  height      Int?
+  createdAt   DateTime @default(now())
+  frontDark   DesignRevision[] @relation("frontDark")
+  frontLight  DesignRevision[] @relation("frontLight")
+  backDark    DesignRevision[] @relation("backDark")
+  backLight   DesignRevision[] @relation("backLight")
+}
+
+// ───────────── Orders and export ─────────────
+
+enum GarmentTone {
+  DARK
+  LIGHT
+}
+
+model ShirtSize {
+  id     String  @id @default(cuid())
+  label  String  @unique
+  sort   Int     @default(0)
+  active Boolean @default(true)
+}
+
+model ShirtColour {
+  id     String      @id @default(cuid())
+  name   String      @unique
+  hex    String
+  tone   GarmentTone
+  sort   Int         @default(0)
+  active Boolean     @default(true)
+}
+
+enum OrderStatus {
+  SUBMITTED
+  EXPORTED
+  ORDERED
+  RECEIVED
+  HANDED_OVER
+}
+
+model ShirtOrder {
+  id                 String          @id @default(cuid())
+  number             Int             @unique @default(autoincrement())
+  reference          String          @unique
+  employee           Employee        @relation(fields: [employeeId], references: [id])
+  employeeId         String          @unique
+  status             OrderStatus     @default(SUBMITTED)
+  currentRevision    Int             @default(1)
+  needsRevisedExport Boolean         @default(false)
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+  revisions          OrderRevision[]
+}
+
+// Immutable snapshot of one submission. Labels are copied so later option edits never rewrite an order.
+model OrderRevision {
+  id               String         @id @default(cuid())
+  order            ShirtOrder     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderId          String
+  number           Int
+  designSlot       Int
+  designRevision   DesignRevision @relation(fields: [designRevisionId], references: [id])
+  designRevisionId String
+  size             String
+  colourName       String
+  colourHex        String
+  tone             GarmentTone
+  quantity         Int            @default(1)
+  submittedAt      DateTime       @default(now())
+  exports          ExportItem[]
+
+  @@unique([orderId, number])
+}
+
+enum ExportStatus {
+  QUEUED
+  BUILDING
+  READY
+  FAILED
+}
+
+model ExportBatch {
+  id            String       @id @default(cuid())
+  number        Int          @unique @default(autoincrement())
+  status        ExportStatus @default(QUEUED)
+  printSpec     Json
+  assetId       String?
+  error         String?
+  createdByName String
+  createdById   String?
+  createdAt     DateTime     @default(now())
+  startedAt     DateTime?
+  readyAt       DateTime?
+  items         ExportItem[]
+}
+
+model ExportItem {
+  id              String        @id @default(cuid())
+  batch           ExportBatch   @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  batchId         String
+  orderRevision   OrderRevision @relation(fields: [orderRevisionId], references: [id])
+  orderRevisionId String
+  replaces        String? // human reference of the order revision this one supersedes
+
+  @@unique([batchId, orderRevisionId])
+}
+
+// ───────────── Settings, email, audit ─────────────
+
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+model EmailTemplate {
+  key       String   @id
+  subject   String
+  body      String
+  enabled   Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+}
+
+enum EmailStatus {
+  QUEUED
+  SENDING
+  SENT
+  FAILED
+  SKIPPED
+}
+
+model EmailMessage {
+  id            String      @id @default(cuid())
+  dedupeKey     String      @unique
+  templateKey   String
+  toEmail       String
+  employee      Employee?   @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  employeeId    String?
+  subject       String
+  body          String?
+  status        EmailStatus @default(QUEUED)
+  attempts      Int         @default(0)
+  nextAttemptAt DateTime    @default(now())
+  lockedAt      DateTime?
+  lastError     String?
+  sentAt        DateTime?
+  createdAt     DateTime    @default(now())
+
+  @@index([status, nextAttemptAt])
+  @@index([createdAt])
+}
+
+model Activity {
+  id         BigInt    @id @default(autoincrement())
+  at         DateTime  @default(now())
+  actorId    String?
+  actorName  String
+  action     String
+  employee   Employee? @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  employeeId String?
+  entityType String?
+  entityId   String?
+  summary    String
+  before     Json?
+  after      Json?
+
+  @@index([employeeId, at])
+  @@index([action, at])
+  @@index([at])
+}

@@ -1,0 +1,142 @@
+import type { Metadata } from 'next';
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import type { ReactNode } from 'react';
+import { EmployeeEditor } from '@/components/admin/employee-editor';
+import { RawFeedback } from '@/components/admin/raw-feedback';
+import { ReopenSelection } from '@/components/admin/reopen-selection';
+import { Timeline } from '@/components/admin/timeline';
+import { Empty, PageHead, Pill } from '@/components/ui/bits';
+import { formatWhen } from '@/lib/dates';
+import { db } from '@/server/db';
+import { revisionRef } from '@/server/exports';
+import { selectionWindow, STATUS_LABEL } from '@/server/orders';
+import { requireAdmin } from '@/server/session';
+import { getSetting } from '@/server/settings';
+
+export const metadata: Metadata = { title: 'Employee' };
+const TURN = { OPEN: ['accent', 'Open'], PENDING: ['neutral', 'Waiting'], SUBMITTED: ['ok', 'Submitted'], CANCELLED: ['neutral', 'Withdrawn'] } as const;
+
+const Facts = ({ items, className }: { items: [string, ReactNode][]; className: string }) => (
+  <dl className={className}>{items.map(([k, v]) => <div key={k}><dt className="hint">{k}</dt><dd className="mt-0.5 font-medium">{v}</dd></div>)}</dl>
+);
+
+export default async function EmployeePage({ params }: { params: Promise<{ id: string }> }) {
+  const user = await requireAdmin();
+  const { id } = await params;
+  const [e, event, departments, teams, activity, firstColour] = await Promise.all([
+    db.employee.findUnique({
+      where: { id },
+      include: {
+        department: true, team: true, user: true, teamRequests: { where: { status: 'PENDING' } },
+        turnsGiven: { include: { recipient: true, chain: { include: { team: true } } }, orderBy: { chain: { createdAt: 'desc' } } },
+        turnsReceived: { include: { author: true, chain: { include: { team: true } } }, orderBy: { chain: { createdAt: 'desc' } } },
+        designSet: { include: { designs: { include: { currentRevision: true, approvedRevision: true }, orderBy: { slot: 'asc' } } } },
+        order: { include: { revisions: { orderBy: { number: 'desc' }, include: { designRevision: true, exports: { include: { batch: true } } } } } },
+      },
+    }),
+    getSetting('event'), db.department.findMany({ orderBy: { name: 'asc' } }), db.team.findMany({ where: { archived: false }, include: { department: true }, orderBy: { name: 'asc' } }),
+    db.activity.findMany({ where: { employeeId: id }, orderBy: { id: 'desc' }, take: 200 }), db.shirtColour.findFirst({ orderBy: [{ active: 'desc' }, { sort: 'asc' }] }),
+  ]);
+  if (!e) notFound();
+  const tz = event.timezone;
+  const { order, designSet: set } = e;
+  const now = order?.revisions[0];
+  const shot = (rev: string, side: string, hex: string) => `/api/mockup/${rev}/${side}?colour=${hex.slice(1).toLowerCase()}`;
+  const stillOpen = selectionWindow({ deadline: event.selectionDeadline, reopened: false, status: order?.status }).open;
+  const turns = [
+    ...e.turnsGiven.map((t) => ({ ...t, text: `Gives feedback to ${t.recipient.fullName}` })),
+    ...e.turnsReceived.map((t) => ({ ...t, text: `Receives feedback from ${t.author.fullName}` })),
+  ];
+  return (
+    <>
+      <p className="mb-3 text-[0.925rem]"><Link className="link" href="/admin/employees">All employees</Link></p>
+      <PageHead title={e.fullName} actions={<EmployeeEditor labelled departments={departments.map((d) => d.name)} teams={teams.map((t) => ({ name: t.name, department: t.department.name }))} employee={{ id, employeeCode: e.employeeCode ?? '', fullName: e.fullName, email: e.email, departmentName: e.department?.name ?? '', teamName: e.team?.name ?? '', active: e.active }} />}>
+        {e.email}
+      </PageHead>
+      <Facts className="glass grid grid-cols-2 gap-5 p-5 sm:grid-cols-3 lg:grid-cols-6" items={[
+        ['Employee ID', e.employeeCode ?? 'None'], ['Department', e.department?.name ?? 'None'],
+        ['Team', <>{e.team?.name ?? 'None'}{e.teamRequests[0] && <Link href="/admin/teams" className="link block text-[0.875rem]">Asked for {e.teamRequests[0].requestedName}</Link>}</>],
+        ['Status', e.active ? <Pill tone="ok">Active</Pill> : <Pill>Inactive</Pill>], ['Registered', e.registeredAt ? formatWhen(e.registeredAt, tz, false) : 'Not yet'], ['Last sign-in', e.user?.lastLoginAt ? formatWhen(e.user.lastLoginAt, tz, false) : 'Never'],
+      ]} />
+
+      <section className="mt-9">
+        <h2 className="mb-3">Chosen T-shirt</h2>
+        {now && order ? (
+          <div className="glass grid gap-6 p-5 lg:grid-cols-[1.2fr_1fr]" data-testid="chosen-shirt">
+            <div className="grid grid-cols-2 gap-2">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {(['front', 'back'] as const).map((side) => <img key={side} src={shot(now.designRevisionId, side, now.colourHex)} alt={`${side === 'front' ? 'Front' : 'Back'} of the chosen T-shirt`} width={1360} height={1200} className="shirt w-full" />)}
+            </div>
+            <div>
+              <Facts className="grid grid-cols-2 gap-x-5 gap-y-4" items={[
+                ['Order', revisionRef(order.reference, now.number)], ['Status', <Pill tone={order.needsRevisedExport ? 'warn' : 'ok'}>{STATUS_LABEL[order.status]}</Pill>],
+                ['Design', `Design ${now.designSlot}, revision ${now.designRevision.number}`], ['Size', now.size],
+                ['Colour', <span className="flex items-center gap-2"><span className="size-4 rounded-full border border-white/40" style={{ background: now.colourHex }} aria-hidden />{now.colourName}</span>], ['Submitted', formatWhen(now.submittedAt, tz)],
+              ]} />
+              {order.needsRevisedExport && <p className="mt-4 text-warn">The vendor has an earlier version. Create a revised export.</p>}
+              {order.revisions.length > 1 && (
+                <div className="mt-5 border-t border-line pt-4">
+                  <p className="hint mb-1.5">Earlier versions</p>
+                  <ul className="space-y-1 text-[0.925rem]">
+                    {order.revisions.slice(1).map((r) => <li key={r.id}>{revisionRef(order.reference, r.number)}: design {r.designSlot}, {r.size}, {r.colourName}{r.exports.length ? `, in export ${r.exports.map((x) => x.batch.number).join(', ')}` : ''}</li>)}
+                  </ul>
+                </div>
+              )}
+              {set && <div className="mt-5"><ReopenSelection setId={set.id} reopened={set.selectionReopened} open={stillOpen} /></div>}
+            </div>
+          </div>
+        ) : (
+          <div className="glass">
+            <Empty title="No T-shirt chosen yet" action={set?.status === 'RELEASED' ? <ReopenSelection setId={set.id} reopened={set.selectionReopened} open={stillOpen} /> : undefined}>
+              {set?.status === 'RELEASED' ? 'Their designs are released and waiting for a choice.' : 'They can choose once their designs are released.'}
+            </Empty>
+          </div>
+        )}
+      </section>
+
+      <section className="mt-9">
+        <div className="mb-3 flex items-baseline justify-between"><h2>Designs</h2>{set && <Link className="link text-[0.925rem]" href={`/admin/designs/${set.id}`}>Open in editor</Link>}</div>
+        {set ? (
+          <ul className="grid gap-4 sm:grid-cols-3">
+            {set.designs.map((d) => {
+              const shown = (d.approvedRevision ?? d.currentRevision)!;
+              return (
+                <li key={d.id} className={`glass p-4 ${now?.designSlot === d.slot ? '!border-accent' : ''}`}>
+                  <p className="flex items-center justify-between font-medium">Design {d.slot}{now?.designSlot === d.slot ? <Pill tone="ok">Chosen</Pill> : d.approvedRevisionId ? <Pill tone="accent">Approved</Pill> : <Pill tone="warn">Draft</Pill>}</p>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={shot(shown.id, 'back', firstColour?.hex ?? '#1b2a4a')} alt={`Back of design ${d.slot}`} width={1360} height={1200} className="shirt mt-2 w-full" loading="lazy" />
+                  <p className="hint">Revision {shown.number}</p>
+                </li>
+              );
+            })}
+          </ul>
+        ) : <div className="glass"><Empty title="No designs yet">Three drafts are created when their team completes its chain.</Empty></div>}
+      </section>
+
+      <section className="mt-9">
+        <h2 className="mb-3">Feedback</h2>
+        <div className="glass">
+          {turns.length ? (
+            <ul className="divide-y divide-line">
+              {turns.map((t) => {
+                const late = t.status === 'OPEN' && t.deadlineAt && t.deadlineAt < new Date();
+                return (
+                  <li key={t.id + t.text} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+                    <div>
+                      <p className="font-medium">{t.text}</p>
+                      <p className="text-[0.9rem] text-muted"><Link className="link" href={`/admin/chains/${t.chainId}`}>{t.chain.team.name}</Link>{t.submittedAt ? `, submitted ${formatWhen(t.submittedAt, tz)}` : t.deadlineAt ? `, due ${formatWhen(t.deadlineAt, tz)}` : ''}</p>
+                    </div>
+                    <div className="flex items-center gap-3"><Pill tone={late ? 'bad' : TURN[t.status][0]}>{late ? 'Overdue' : TURN[t.status][1]}</Pill>{t.submittedAt && user.canReviewFeedback && <RawFeedback turnId={t.id} />}</div>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : <Empty title="Not in a chain yet">Assignments appear here when their team’s chain is published.</Empty>}
+        </div>
+      </section>
+
+      <section className="mt-9"><h2 className="mb-3">Activity</h2><div className="glass" data-testid="employee-activity"><Timeline entries={activity} tz={tz} /></div></section>
+    </>
+  );
+}

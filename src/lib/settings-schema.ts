@@ -1,0 +1,100 @@
+import { z } from 'zod';
+import { HEX, contrast } from './colour';
+
+const hex = z.string().regex(HEX, 'Use a 6-digit hex colour such as #a9dcff');
+const iso = z.iso.datetime().nullable();
+
+export const QUESTION_ROLES = ['headline', 'strength', 'example', 'none'] as const;
+
+export const questionSchema = z
+  .object({
+    id: z.string().regex(/^[a-z0-9_-]{1,40}$/i),
+    prompt: z.string().trim().min(5, 'Write a fuller prompt').max(200),
+    help: z.string().trim().max(200).default(''),
+    role: z.enum(QUESTION_ROLES),
+    minChars: z.number().int().min(1).max(1000),
+    maxChars: z.number().int().min(10).max(2000),
+  })
+  .refine((q) => q.minChars < q.maxChars, 'The minimum length must be below the maximum');
+export type Question = z.infer<typeof questionSchema>;
+
+export const TEXT_COLOUR = '#eaf4ff';
+
+export const settingsSchemas = {
+  event: z.object({
+    title: z.string().trim().min(2).max(80).default('Techsara Feedback Chain & T-Shirt Reveal'),
+    welcomeHeading: z.string().trim().min(2).max(100).default('Good words, worn well'),
+    welcomeBody: z.string().trim().max(600).default(
+      'Tell one teammate what they do brilliantly. Someone is doing the same for you, and their words become your T-shirt.',
+    ),
+    startsAt: iso.default(null),
+    endsAt: iso.default(null),
+    selectionDeadline: iso.default(null),
+    timezone: z.string().refine((tz) => {
+      try {
+        new Intl.DateTimeFormat('en', { timeZone: tz });
+        return true;
+      } catch {
+        return false;
+      }
+    }, 'Unknown time zone').default('Asia/Kolkata'),
+    background: hex.refine((v) => contrast(v, TEXT_COLOUR) >= 10, 'Choose a darker background so text stays readable').default('#071426'),
+    accent: hex.default('#a9dcff'),
+    allowedDomains: z
+      .array(z.string().trim().toLowerCase().regex(/^[a-z0-9-]+(\.[a-z0-9-]+)+$/, 'Enter domains like techsarasolutions.com'))
+      .min(1, 'Keep at least one allowed domain')
+      .default(['techsarasolutions.com']),
+  }),
+  feedback: z.object({
+    turnDurationMinutes: z.number().int().min(5).max(43_200).default(1440),
+    reminderMinutesBefore: z.array(z.number().int().min(1).max(43_200)).max(6).default([240, 60]),
+    selectionReminderHoursBefore: z.array(z.number().int().min(1).max(720)).max(6).default([48, 12]),
+    questions: z
+      .array(questionSchema)
+      .min(1, 'Keep at least one question')
+      .max(8)
+      .refine((qs) => new Set(qs.map((q) => q.id)).size === qs.length, 'Question ids must be unique')
+      .refine((qs) => qs.some((q) => q.role !== 'none'), 'At least one answer must feed the T-shirt design')
+      .default([
+        { id: 'strength', prompt: 'What is one strength they bring to the team?', help: 'A few words is perfect, such as “Calm problem solver”.', role: 'strength', minChars: 3, maxChars: 60 },
+        { id: 'example', prompt: 'Share one specific example of that strength in action.', help: 'What happened, and what difference did it make?', role: 'example', minChars: 20, maxChars: 400 },
+        { id: 'line', prompt: 'Write one short line we could print on their T-shirt.', help: 'Keep it kind, punchy and safe to wear in public.', role: 'headline', minChars: 5, maxChars: 70 },
+      ]),
+  }),
+  branding: z.object({
+    portalLogoId: z.string().nullable().default(null),
+    printLogoOnDarkId: z.string().nullable().default(null),
+    printLogoOnLightId: z.string().nullable().default(null),
+    logoWidthIn: z.number().min(1).max(14).default(4),
+    logoOffsetXIn: z.number().min(-7).max(7).default(0),
+    logoTopIn: z.number().min(0).max(18).default(1.5),
+  }),
+  music: z.object({
+    assetId: z.string().nullable().default(null),
+    enabled: z.boolean().default(false),
+    playOn: z.enum(['portal', 'reveal', 'both']).default('both'),
+    volume: z.number().int().min(0).max(100).default(35),
+  }),
+  print: z.object({
+    frontWidthIn: z.number().min(4).max(20).default(12),
+    frontHeightIn: z.number().min(4).max(24).default(16),
+    backWidthIn: z.number().min(4).max(20).default(12),
+    backHeightIn: z.number().min(4).max(24).default(16),
+    marginIn: z.number().min(0).max(2).default(0.5),
+    dpi: z.number().int().min(72).max(600).default(300),
+  }),
+  smtp: z.object({
+    host: z.string().trim().max(200).default(''),
+    port: z.number().int().min(1).max(65535).default(587),
+    tls: z.enum(['none', 'starttls', 'tls']).default('starttls'),
+    username: z.string().trim().max(200).default(''),
+    passwordEnc: z.string().nullable().default(null),
+    fromName: z.string().trim().max(100).regex(/^[^\r\n<>"]*$/, 'Remove quotes, brackets and line breaks').default('Techsara Events'),
+    fromAddress: z.union([z.literal(''), z.email('Enter a valid From address')]).default(''),
+    ratePerMinute: z.number().int().min(1).max(600).default(30),
+    eventEmailsEnabled: z.boolean().default(true),
+  }),
+};
+
+export type Settings = { [K in keyof typeof settingsSchemas]: z.infer<(typeof settingsSchemas)[K]> };
+export type SettingKey = keyof Settings;

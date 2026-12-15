@@ -1,0 +1,405 @@
+/**
+ * Browser check of the whole event, against the production build, a real database and the real worker.
+ * Needs Google Chrome and a build first: npm run build && npm run test:e2e
+ * Screenshots go to tests/e2e/output.
+ */
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import { strFromU8, unzipSync } from 'fflate';
+import pg from 'pg';
+import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
+import sharp from 'sharp';
+import { ensureLocalEnv } from '../../scripts/lib-env';
+import { startMailCatcher } from '../../scripts/lib-mail';
+
+ensureLocalEnv();
+await import('dotenv/config');
+const { startLocalDb } = await import('../../scripts/lib-db');
+const OUT = 'tests/e2e/output';
+const PORT = 3100;
+const BASE = `http://localhost:${PORT}`;
+fs.rmSync(OUT, { recursive: true, force: true });
+fs.mkdirSync(OUT, { recursive: true });
+fs.rmSync('.data/e2e-storage', { recursive: true, force: true });
+
+const url = new URL(process.env.DATABASE_URL!);
+const server = await startLocalDb(new URL(url));
+url.pathname = '/techsara_e2e';
+const root = new URL(url);
+root.pathname = '/postgres';
+const sql = new pg.Client({ connectionString: root.toString() });
+await sql.connect();
+await sql.query('DROP DATABASE IF EXISTS techsara_e2e WITH (FORCE)');
+await sql.query('CREATE DATABASE techsara_e2e');
+await sql.end();
+const env = { ...process.env, DATABASE_URL: url.toString(), APP_URL: BASE, MAIL_CATCHER_URL: 'smtp://localhost:12025', STORAGE_DRIVER: 'local', LOCAL_STORAGE_DIR: './.data/e2e-storage' };
+if (spawnSync('npx prisma migrate deploy', { env, shell: true, stdio: 'pipe' }).status !== 0) throw new Error('Migration failed');
+const { inbox } = await startMailCatcher(12025, 18026);
+const db = new pg.Client({ connectionString: url.toString() });
+await db.connect();
+
+const children: ChildProcess[] = [];
+const start = (args: string[], log: string) => {
+  const out = fs.openSync(`${OUT}/${log}.log`, 'w');
+  children.push(spawn(process.execPath, args, { env, stdio: ['ignore', out, out] }));
+};
+start(['node_modules/next/dist/bin/next', 'start', '-p', String(PORT)], 'web');
+start(['node_modules/tsx/dist/cli.mjs', 'worker/index.ts'], 'worker');
+
+let passed = 0;
+const ok = (condition: unknown, what: string) => {
+  if (!condition) throw new Error(`Check failed: ${what}`);
+  passed++;
+  console.log(`  ok  ${what}`);
+};
+type Maybe<T> = T | false | null | undefined;
+const until = async <T>(what: string, fn: () => Promise<Maybe<T>> | Maybe<T>, ms = 30_000): Promise<T> => {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 250))) {
+    const value = await fn();
+    if (value) return value as T;
+  }
+  throw new Error(`Timed out waiting for: ${what}`);
+};
+const q = async (text: string, params: unknown[] = []) => (await db.query(text, params)).rows;
+const mail = (n: string) => `demo.${n}@techsarasolutions.com`;
+
+let browser: Browser | undefined;
+const problems: string[] = [];
+async function person(options: Parameters<Browser['newContext']>[0] = {}) {
+  const context = await browser!.newContext({ viewport: { width: 1440, height: 900 }, baseURL: BASE, ...options });
+  const page = await context.newPage();
+  page.setDefaultTimeout(20_000);
+  page.on('pageerror', (e) => problems.push(`${page.url()}: ${e.message}`));
+  page.on('console', (m) => m.type() === 'error' && problems.push(`${page.url()}: ${m.text()}`));
+  return { context, page };
+}
+const shot = (page: Page, name: string, fullPage = true) => page.screenshot({ path: `${OUT}/${name}.png`, fullPage });
+const lastMail = () => inbox[0]?.id ?? 0;
+const codeTo = async (to: string, after: number) => {
+  const message = await until(`code for ${to}`, () => inbox.find((m) => m.to === to && m.id > after && / code for /.test(m.subject)));
+  return /\b(\d{6})\b/.exec(message.text)![1];
+};
+const enter = async (page: Page) => {
+  const button = page.getByRole('button', { name: 'Enter event' });
+  await button.click();
+  await button.waitFor({ state: 'detached' });
+};
+const loaded = (page: Page, selector: string, count: number) =>
+  until(`${count} images in ${selector}`, () => page.locator(selector).evaluateAll((all, n) => all.length === n && all.every((i) => (i as HTMLImageElement).naturalWidth > 0), count));
+
+try {
+  await until('web server', () => fetch(`${BASE}/api/health`).then((r) => r.ok, () => false), 60_000);
+  browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=document-user-activation-required'] });
+
+  console.log('\nAccess before anyone exists');
+  const guest = await person();
+  for (const path of ['/admin', '/admin/employees', '/portal', '/portal/designs']) {
+    await guest.page.goto(path);
+    ok(guest.page.url().endsWith('/login'), `${path} sends a signed-out visitor to sign in`);
+  }
+  for (const path of ['/api/admin/roster/employees.csv', '/api/music']) ok((await guest.context.request.get(path)).status() === 401, `${path} refuses a signed-out visitor`);
+  await guest.page.locator('canvas').waitFor();
+  await guest.page.waitForTimeout(2500);
+  await shot(guest.page, '01-sign-in');
+  await guest.context.close();
+
+  console.log('\nFirst admin');
+  const boot = spawnSync(process.execPath, ['node_modules/tsx/dist/cli.mjs', 'scripts/admin-bootstrap.ts', '--email', mail('admin'), '--name', 'Demo Admin'], { env, encoding: 'utf8' });
+  const link = /(http\S+admin-link#\S+)/.exec(boot.stdout)?.[1];
+  ok(link, 'the server console prints a one-time admin link');
+  const admin = await person();
+  await admin.page.goto(link!);
+  await admin.page.getByRole('button', { name: 'Sign in as admin' }).click();
+  await admin.page.waitForURL('**/admin');
+  const replay = await person();
+  await replay.page.goto(link!);
+  await replay.page.getByRole('button', { name: 'Sign in as admin' }).click();
+  await replay.page.getByText(/already used/).waitFor();
+  ok(true, 'the admin link works once');
+  await replay.context.close();
+
+  console.log('\n1. Import, register, publish');
+  const a = admin.page;
+  await a.goto('/admin/employees');
+  await a.getByRole('button', { name: 'Import roster' }).click();
+  const csv = fs.readFileSync('demo/roster.csv', 'utf8') + `X,Copy,${mail('nishtha').toUpperCase()},Engineering,,Yes\nY,Outsider,someone@gmail.com,Engineering,,Yes\n`;
+  await a.getByLabel('CSV or Excel file').setInputFiles({ name: 'roster.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  await a.getByText('Same email as row 4').waitFor();
+  await a.getByText('@gmail.com is not an allowed domain').waitFor();
+  await shot(a, '02-import-preview', false);
+  await a.getByRole('button', { name: 'Import 3 people' }).click();
+  await a.getByRole('link', { name: 'Nishtha Demo' }).waitFor();
+  ok((await q('SELECT count(*)::int n FROM "Employee"'))[0].n === 3, 'three clean rows imported; duplicate and outside-domain rows skipped');
+
+  const phoneView = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 };
+  const people: Record<string, { context: BrowserContext; page: Page }> = {};
+  for (const [name, full] of [['aarav', 'Aarav Demo'], ['meera', 'Meera Demo'], ['nishtha', 'Nishtha Demo']]) {
+    const p = (people[name] = await person(name === 'nishtha' ? {} : phoneView));
+    await p.page.goto('/register');
+    ok((await p.page.getByLabel('Team name').getAttribute('placeholder')) === 'Jahnvi Team, Jaimin Team, Sakshi Team', `${full}: the team field shows the example names`);
+    await p.page.getByLabel('Full name').fill(full);
+    await p.page.getByLabel('Company email').fill(mail(name));
+    await p.page.getByLabel('Company email').blur();
+    await until('prefilled team', async () => (await p.page.getByLabel('Team name').inputValue()) === 'Sakshi Team');
+    if (name === 'aarav') await shot(p.page, '03-register-mobile');
+    const before = lastMail();
+    await p.page.getByRole('button', { name: 'Email me a code' }).click();
+    await p.page.getByLabel('6-digit code').fill(await codeTo(mail(name), before));
+    await p.page.getByRole('button', { name: 'Continue' }).click();
+    await p.page.waitForURL('**/portal');
+    await p.page.getByRole('button', { name: 'Enter event' }).waitFor();
+    if (name === 'aarav') await shot(p.page, '04-welcome-mobile', false);
+    await enter(p.page);
+  }
+  ok((await q('SELECT count(*)::int n FROM "Employee" WHERE "registeredAt" IS NOT NULL'))[0].n === 3, 'all three registered by email code');
+
+  await a.goto('/admin/chains');
+  await a.getByRole('button', { name: 'Set up chain' }).click();
+  await a.waitForURL('**/admin/chains/*');
+  const order0 = ['Aarav Demo', 'Meera Demo', 'Nishtha Demo'];
+  await a.getByRole('heading', { name: 'Order' }).waitFor();
+  for (const [target, name] of order0.entries()) {
+    for (;;) {
+      const names = await a.locator('section[aria-label="Chain order"] li span.font-medium').allTextContents();
+      if (names.indexOf(name) <= target) break;
+      await a.getByRole('button', { name: `Move ${name} up` }).click();
+    }
+  }
+  await a.waitForTimeout(600);
+  await shot(a, '05-chain-draft');
+  await a.getByRole('button', { name: 'Publish now' }).click();
+  await a.getByText('Chain published. The first turn is open.').waitFor();
+  const statuses = async () => (await q('SELECT status::text s FROM "ChainTurn" WHERE status <> \'CANCELLED\' ORDER BY position')).map((r) => r.s).join();
+  ok((await statuses()) === 'OPEN,PENDING,PENDING', 'A → B → C → A published with only the first turn open');
+
+  console.log('\n2. Turns, overdue and extension');
+  await people.meera.page.goto('/portal/feedback');
+  await people.meera.page.getByText('Aarav Demo is writing now').waitFor();
+  ok((await people.meera.page.locator('textarea').count()) === 0, 'the second person cannot write before their turn');
+  await until('turn email', () => inbox.find((m) => m.to === mail('aarav') && /Your turn/.test(m.subject)));
+  ok(true, 'the worker emailed the first person');
+  await db.query('UPDATE "ChainTurn" SET "deadlineAt" = (now() AT TIME ZONE \'UTC\') - interval \'2 hours\' WHERE status = \'OPEN\'');
+  await until('overdue alert', () => inbox.find((m) => m.to === mail('admin') && /Overdue: Aarav/.test(m.subject)), 40_000);
+  ok(inbox.filter((m) => /Overdue/.test(m.subject)).length === 1, 'the admin got one overdue alert');
+  await a.goto('/admin');
+  const late = a.getByRole('link', { name: /Aarav Demo is 2 h.*overdue/ });
+  await late.waitFor();
+  await shot(a, '06-overview-overdue');
+  await late.click();
+  await a.getByRole('button', { name: 'Extend' }).click();
+  await a.getByRole('button', { name: 'Save deadline' }).click();
+  await a.getByText('Deadline extended.').waitFor();
+  ok((await q('SELECT "deadlineAt" > (now() AT TIME ZONE \'UTC\') AS good FROM "ChainTurn" WHERE status = \'OPEN\''))[0].good, 'the extension moved the deadline and kept the turn open');
+  ok((await q('SELECT count(*)::int n FROM "Activity" WHERE action = \'turn.deadline_changed\' AND before IS NOT NULL AND after IS NOT NULL'))[0].n === 1, 'the change is in the audit trail with old and new values');
+
+  const write = async (name: string, strength: string, example: string, line: string) => {
+    const { page } = people[name];
+    await page.goto('/portal/feedback');
+    await page.getByLabel(/one strength/).fill(strength);
+    await page.getByLabel(/specific example/).fill(example);
+    await page.getByLabel(/one short line/).fill(line);
+    if (name === 'aarav') await shot(page, '07-feedback-mobile');
+    await page.getByRole('button', { name: 'Review and submit' }).click();
+    await page.getByRole('button', { name: 'Submit feedback' }).dblclick();
+    await page.getByRole('heading', { name: /Your feedback for/ }).waitFor();
+  };
+  await write('aarav', 'Generous teacher', 'Stayed late to walk two new joiners through the deployment process.', 'Explains it until it clicks');
+  ok((await statuses()) === 'SUBMITTED,OPEN,PENDING', 'a double-clicked submit advanced exactly one turn');
+  await people.meera.page.goto('/portal');
+  await people.meera.page.getByRole('heading', { name: /your turn/ }).waitFor();
+  await shot(people.meera.page, '08-home-mobile');
+  await write('meera', 'Calm problem solver', 'When the Friday release broke, she traced the fault and talked everyone through the fix.', 'Keeps her head when everything is on fire');
+  await people.nishtha.page.goto('/portal');
+  await people.nishtha.page.getByRole('heading', { name: /your turn/ }).waitFor();
+  await people.nishtha.page.waitForTimeout(600);
+  await shot(people.nishtha.page, '09-home-desktop');
+  await write('nishtha', 'Sharp eye for detail', 'Spotted the billing rounding error that three reviews had missed.', 'Finds the bug before it finds you');
+  ok((await statuses()) === 'SUBMITTED,SUBMITTED,SUBMITTED', 'the circle is complete');
+
+  console.log('\n3. Designs for Nishtha');
+  const set = await until<{ id: string }>('designs from the worker', async () => (await q('SELECT s.id FROM "DesignSet" s JOIN "Employee" e ON e.id = s."employeeId" WHERE e.email = $1', [mail('nishtha')]))[0]);
+  const specs = await q('SELECT d.slot, r.spec, r.id FROM "Design" d JOIN "DesignRevision" r ON r.id = d."currentRevisionId" WHERE d."setId" = $1 ORDER BY slot', [set.id]);
+  ok(specs.length === 3 && new Set(specs.map((s) => s.spec.layout)).size === 3, 'exactly three designs with three layouts');
+  ok(JSON.stringify(specs).includes('Keeps her head') && !JSON.stringify(specs).includes('Finds the bug'), 'they use what Nishtha received, not what she wrote');
+  await people.nishtha.page.goto('/portal/designs');
+  await people.nishtha.page.getByText('Your designs aren’t ready yet').waitFor();
+  ok((await people.nishtha.context.request.get(`/api/art/${specs[1].id}/back`)).status() === 404, 'unreleased artwork is hidden from its own employee');
+
+  console.log('\n6a. Logo and music in the dashboard');
+  const logo = await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="500"><path d="M60 80h380v90H300v270H200V170H60z" fill="#fff"/><circle cx="640" cy="260" r="140" fill="none" stroke="#a9dcff" stroke-width="60"/><path d="M900 80h760v90H900zM900 215h560v90H900zM900 350h660v90H900z" fill="#fff"/></svg>')).png().toBuffer();
+  await a.goto('/admin/branding');
+  await a.getByLabel('Logo for the website').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: logo });
+  await a.getByRole('img', { name: 'Current logo for the website' }).waitFor();
+  ok((await fetch(`${BASE}/api/logo`)).ok, 'the site logo is live');
+  await a.getByLabel('For dark shirts').setInputFiles({ name: 'print.png', mimeType: 'image/png', buffer: logo });
+  await a.getByRole('img', { name: 'Current for dark shirts' }).waitFor();
+  const seconds = 8;
+  const wav = Buffer.alloc(44 + 44100 * 2 * seconds);
+  wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(44100, 24); wav.writeUInt32LE(88200, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(wav.length - 44, 40);
+  for (let i = 0; i < 44100 * seconds; i++) wav.writeInt16LE(Math.round(Math.sin((i / 44100) * 2 * Math.PI * 220) * 3000), 44 + i * 2);
+  await a.getByLabel('Upload track').setInputFiles({ name: 'theme.wav', mimeType: 'audio/wav', buffer: wav });
+  await a.getByText('Current track: theme.wav').waitFor();
+  await a.getByLabel('Default volume').fill('42');
+  await a.getByRole('button', { name: 'Preview at this volume' }).click();
+  await until('volume preview', () => a.locator('audio').evaluate((el: HTMLAudioElement) => !el.paused && Math.abs(el.volume - 0.42) < 0.01));
+  ok(true, 'the admin preview plays at the chosen volume');
+  await a.getByRole('button', { name: 'Stop preview' }).click();
+  await a.getByRole('button', { name: 'Save music settings' }).click();
+  await a.getByText('Music settings saved.').waitFor();
+  await a.getByRole('button', { name: /Apply to 3 draft sets/ }).click();
+  await a.getByText('Drafts updated.').waitFor();
+  await a.waitForTimeout(1500);
+  await shot(a, '10-branding');
+
+  await a.goto(`/admin/designs/${set.id}`);
+  await a.getByRole('tab', { name: 'Design 2' }).click();
+  await a.getByLabel('Headline').fill('Calm under fire');
+  await a.getByText('Unsaved preview').waitFor();
+  await shot(a, '11-design-editor');
+  await a.getByRole('button', { name: 'Save new revision' }).click();
+  await a.getByText('Revision 3', { exact: true }).waitFor();
+  await a.getByRole('button', { name: 'Approve all three' }).click();
+  await a.getByRole('button', { name: 'Release to employee' }).click();
+  await a.getByText('Released. The employee gets an email.').waitFor();
+  await until('designs email', () => inbox.find((m) => m.to === mail('nishtha') && /three T-shirt designs are ready/.test(m.subject)));
+  ok(true, 'reviewed, edited, approved, released and emailed');
+
+  console.log('\n4. Nishtha chooses Design 2, M, Navy');
+  const n = people.nishtha.page;
+  await n.goto('/portal/designs');
+  await loaded(n, '[role=radio] img', 6);
+  await n.getByRole('radio', { name: 'Design 2' }).click();
+  await n.getByLabel('Size', { exact: true }).selectOption({ label: 'M' });
+  await n.getByLabel('Colour', { exact: true }).selectOption({ label: 'Navy' });
+  await n.waitForTimeout(300);
+  await shot(n, '12-choose');
+  await n.getByRole('button', { name: 'Review my T-shirt' }).click();
+  await n.getByRole('button', { name: 'Submit for Printing' }).waitFor();
+  await n.waitForTimeout(400);
+  await shot(n, '13-summary', false);
+  const textures: string[] = [];
+  n.on('request', (r) => r.url().includes('/api/art/') && textures.push(r.url()));
+  await n.getByRole('button', { name: 'Submit for Printing' }).click();
+  await n.waitForURL('**/portal/reveal');
+  const reveal = n.getByTestId('reveal');
+  const phase = () => reveal.getAttribute('data-phase');
+  await until('reveal starts', async () => (await phase()) === 'playing', 60_000);
+  await n.waitForTimeout(1800);
+  await shot(n, '14-reveal-front', false);
+  await until('reveal ends on the back', async () => (await phase()) === 'done', 120_000);
+  await shot(n, '15-reveal-back', false);
+  const [order] = await q('SELECT o.reference, o.id, r."designSlot", r.size, r."colourName", r.quantity, r."submittedAt", r."designRevisionId" FROM "ShirtOrder" o JOIN "OrderRevision" r ON r."orderId" = o.id');
+  ok(order.designSlot === 2 && order.size === 'M' && order.colourName === 'Navy' && order.quantity === 1 && order.submittedAt, 'saved Design 2, M, Navy, quantity one, with a timestamp');
+  ok(textures.length >= 2 && textures.every((t) => t.includes(order.designRevisionId)), 'the 3D textures come from the ordered artwork revision');
+  await n.getByRole('button', { name: 'Replay' }).click();
+  await until('replay', async () => (await phase()) === 'playing');
+  ok(true, 'Replay restarts the reveal');
+
+  console.log('\n6b. Music in the portal');
+  const music = n.getByTestId('music');
+  const audio = () => music.evaluate((el: HTMLAudioElement) => ({ paused: el.paused, volume: el.volume, muted: el.muted, time: el.currentTime }));
+  ok((await audio()).paused, 'music never starts by itself');
+  await n.getByRole('button', { name: 'Play music' }).click();
+  await until('fade to the admin volume', async () => { const s = await audio(); return !s.paused && Math.abs(s.volume - 0.42) < 0.02; }, 60_000);
+  ok(true, 'music plays at the admin volume after a click');
+  await music.evaluate((el) => void ((el as unknown as { mark: number }).mark = 1));
+  const t0 = (await audio()).time;
+  await n.getByRole('link', { name: 'Home', exact: true }).click();
+  await n.getByRole('heading', { name: /Great pick/ }).waitFor();
+  const after = await music.evaluate((el: HTMLAudioElement) => ({ same: (el as unknown as { mark?: number }).mark === 1, paused: el.paused, time: el.currentTime }));
+  ok(after.same && !after.paused && after.time !== t0, 'playback continues through navigation');
+  await n.getByRole('button', { name: 'Mute music' }).click();
+  await n.reload();
+  await n.getByRole('button', { name: 'Unmute music' }).waitFor();
+  ok((await audio()).muted, 'the mute choice is remembered after a reload');
+
+  console.log('\n6c. Static reveal');
+  const session = await people.nishtha.context.storageState();
+  const still = await person({ ...phoneView, storageState: session, reducedMotion: 'reduce' });
+  await still.page.goto('/portal/reveal');
+  await enter(still.page);
+  await loaded(still.page, '[data-phase=static] img', 2);
+  await shot(still.page, '16-reveal-static-mobile');
+  ok((await still.page.locator('canvas').count()) === 0, 'reduced motion shows the flat front and back');
+  await still.context.close();
+  const broken = await (await browser.newContext({ baseURL: BASE, storageState: session })).newPage();
+  await broken.route('**/models/shirt.bin', (r) => r.abort());
+  await broken.goto('/portal/reveal');
+  await enter(broken);
+  await loaded(broken, '[data-phase=static] img', 2);
+  ok((await q('SELECT count(*)::int n FROM "OrderRevision"'))[0].n === 1, 'a failed 3D load falls back and keeps the order');
+  await broken.context().close();
+
+  console.log('\nOwnership');
+  const other = people.aarav.context.request;
+  for (const path of [`/api/art/${order.designRevisionId}/back`, `/api/mockup/${order.designRevisionId}/back?colour=1b2a4a`, '/api/admin/roster/employees.csv', '/api/admin/export/x']) {
+    ok((await other.get(path)).status() === 404, `another employee gets 404 for ${path.split('?')[0].replace(order.designRevisionId, '…')}`);
+  }
+  await people.aarav.page.goto('/admin/employees');
+  ok(people.aarav.page.url().endsWith('/portal'), 'an employee opening the dashboard is sent back to the portal');
+
+  console.log('\n5. Admin view and vendor export');
+  const [{ id: nishthaId }] = await q('SELECT id FROM "Employee" WHERE email = $1', [mail('nishtha')]);
+  await a.goto(`/admin/employees/${nishthaId}`);
+  const chosen = a.getByTestId('chosen-shirt');
+  const facts = await chosen.innerText();
+  ok(['Design 2, revision 3', 'Navy', order.reference].every((t) => facts.includes(t)) && /\nM\n/.test(facts) && /20\d\d, \d+:\d\d [ap]m IST/.test(facts), 'design, size, colour and timestamp are visible to the admin');
+  const actions = await a.getByTestId('employee-activity').locator('li').evaluateAll((all) => all.map((li) => li.getAttribute('data-action')));
+  const expected = ['roster.added', 'employee.registered', 'auth.signed_in', 'turn.opened', 'feedback.submitted', 'feedback.received', 'design.created', 'design.edited', 'design.approved', 'design.released', 'order.submitted', 'reveal.played', 'email.sent'];
+  ok(expected.every((e) => actions.includes(e)), `the timeline covers ${expected.length} event types; missing: ${expected.filter((e) => !actions.includes(e)).join() || 'none'}`);
+  await loaded(a, '[data-testid=chosen-shirt] img', 2);
+  await shot(a, '17-employee-detail');
+  await a.goto('/admin/orders');
+  await a.getByRole('button', { name: 'Export 1 for vendor' }).click();
+  await a.getByRole('button', { name: 'Create export' }).click();
+  const download = a.getByRole('link', { name: 'Download ZIP' });
+  await download.waitFor({ timeout: 90_000 });
+  await shot(a, '18-orders');
+  const zip = unzipSync(new Uint8Array(await (await admin.context.request.get((await download.getAttribute('href'))!)).body()));
+  ok(Object.keys(zip).length === 6, 'the ZIP has the order sheet, notes, two print files and two mockups');
+  const sheet = strFromU8(zip['orders.csv']);
+  ok(sheet.includes(`${order.reference},1,,D2-r3,Navy,#1b2a4a,M,1`), 'the order sheet matches the selection and artwork revision');
+  ok(!/@techsara|Nishtha|talked everyone/.test(sheet + strFromU8(zip['README.txt'])), 'no names, emails or raw feedback in the sheet');
+  const back = zip[`print/${order.reference}-R1_back.png`];
+  const meta = await sharp(back).metadata();
+  ok(meta.width === 3600 && meta.height === 4800 && meta.density === 300 && meta.hasAlpha, 'print files are 12 × 16 in at 300 DPI with transparency');
+  const web = await (await people.nishtha.context.request.get(`/api/art/${order.designRevisionId}/back?tone=DARK`)).body();
+  const small = (b: Uint8Array) => sharp(b).resize(300, 400).ensureAlpha().raw().toBuffer();
+  const [x, y] = [await small(back), await small(web)];
+  ok(x.reduce((sum, v, i) => sum + Math.abs(v - y[i]), 0) / x.length < 1.5, 'the print file matches the 3D texture');
+  fs.writeFileSync(`${OUT}/vendor-back-mockup.jpg`, zip[`mockups/${order.reference}-R1_back.jpg`]);
+  ok((await q('SELECT status::text s FROM "ShirtOrder"'))[0].s === 'EXPORTED', 'the order is marked Exported');
+
+  console.log('\nEvery admin page, desktop and mobile');
+  const phone = await person({ ...phoneView, storageState: await admin.context.storageState() });
+  for (const path of ['/admin', '/admin/employees', '/admin/teams', '/admin/chains', '/admin/designs', '/admin/orders', '/admin/email', '/admin/branding', '/admin/settings', '/admin/activity', `/admin/designs/${set.id}`]) {
+    for (const [p, kind] of [[a, 'desktop'], [phone.page, 'mobile']] as const) {
+      await p.goto(path);
+      await p.getByRole('heading', { level: 1 }).waitFor();
+      const overflow = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      ok(overflow <= 1, `${path.replace(set.id, '…')} fits on ${kind}${overflow > 1 ? ` (over by ${overflow}px)` : ''}`);
+    }
+    if (path === '/admin/email') {
+      await a.frameLocator('iframe[title="Email preview"]').getByRole('link', { name: 'Write feedback' }).waitFor();
+      ok(true, 'the email preview renders the message');
+      await a.waitForTimeout(800);
+    }
+    if (path === '/admin/email' || path === '/admin/settings') await shot(a, `19${path.replaceAll('/', '-')}`);
+    if (path === '/admin' || path === '/admin/orders') await shot(phone.page, `20${path.replaceAll('/', '-')}-mobile`);
+  }
+  await phone.context.close();
+  ok(!problems.length, `no browser errors${problems.length ? `:\n${[...new Set(problems)].join('\n')}` : ''}`);
+  console.log(`\n${passed} checks passed. Screenshots: ${OUT}`);
+} catch (error) {
+  console.error('\n', error);
+  for (const [i, c] of (browser?.contexts() ?? []).entries()) for (const p of c.pages()) await p.screenshot({ path: `${OUT}/failure-${i}.png` }).catch(() => {});
+  if (problems.length) console.error([...new Set(problems)].join('\n'));
+  process.exitCode = 1;
+} finally {
+  await browser?.close();
+  children.forEach((c) => c.kill());
+  await db.end();
+  await server.stop();
+  process.exit();
+}

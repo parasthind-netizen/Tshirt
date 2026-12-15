@@ -1,0 +1,102 @@
+# Techsara Feedback Chain & T-Shirt Reveal
+
+Each team passes feedback around a circle. The words written about you become three T-shirt designs, you pick one, and it is revealed in 3D. Admins run the event from a dashboard and export print files for the vendor.
+
+Next.js, TypeScript, PostgreSQL, Prisma, Tailwind CSS and React Three Fiber, with a separate Node worker for schedules, reminders, email, design drafts and vendor ZIPs.
+
+## Run it locally
+
+You need Node 22 or newer. Docker and Postgres are not required.
+
+```bash
+npm install
+npm run dev
+```
+
+The first run creates `.env` with a random secret, starts a private Postgres in `.data/`, applies migrations, and starts the site, worker and mail catcher.
+
+| | |
+|---|---|
+| Site | http://localhost:3000 |
+| Inbox for every email the app sends | http://localhost:8025 |
+
+In a second terminal, load the demo team and get an admin link:
+
+```bash
+npm run demo:seed                  # three-person roster: Aarav, Meera, Nishtha
+npm run demo:seed -- --complete    # the same, with the chain finished and designs ready to review
+```
+
+Employees sign in at `/login` with their roster email. Read the code in the local inbox. `demo:seed` refuses to run against a remote database, in production, or without the mail catcher.
+
+To use your own Postgres, set `DATABASE_URL` in `.env`.
+
+## Checks
+
+```bash
+npm run typecheck
+npm test            # rules, concurrency, email queue and export, against a real temporary database
+npm run build
+npm run test:e2e    # the full event in Chrome, against the production build and worker
+```
+
+The browser test saves screenshots in `tests/e2e/output`. All tests use their own databases and never touch your local data.
+
+## Deploy to AWS EC2
+
+These steps assume Ubuntu 24.04, a domain pointing at the instance, and security group ports 80 and 443 open. Use at least 2 GB of memory; builds need it.
+
+1. **Database.** Create an RDS PostgreSQL 16+ instance reachable only from the EC2 security group, with automated backups on.
+2. **Files.** Create an S3 bucket with Block Public Access on. Attach an IAM role to the instance using [deploy/s3-policy.json](deploy/s3-policy.json). No access keys are needed.
+3. **Server.** Install Node 22+, nginx, git and certbot, then:
+   ```bash
+   sudo useradd -r -m -s /bin/bash techsara
+   sudo mkdir -p /srv/techsara-event && sudo chown techsara /srv/techsara-event
+   sudo -u techsara git clone https://github.com/parasthind-netizen/Tshirt.git /srv/techsara-event
+   ```
+4. **Environment.** Copy `.env.example` to `/srv/techsara-event/.env`, then `chmod 600` it. Set:
+   - `DATABASE_URL` (add `?sslmode=verify-full` and the RDS CA for RDS), `APP_URL=https://your-domain`
+   - `APP_SECRET`, freshly generated. Keep a copy somewhere safe: changing it signs everyone out and makes the saved SMTP credential unreadable.
+   - `STORAGE_DRIVER=s3`, `S3_BUCKET`, `S3_REGION`
+   - `MAIL_CATCHER_URL=""`. If this is set, no real email is ever sent.
+5. **Build.** As `techsara`: `npm ci && npm run db:migrate && npm run build`
+6. **Services.** Copy the two `.service` files from [deploy/](deploy/) to `/etc/systemd/system/`, then `sudo systemctl enable --now techsara-web techsara-worker`. **The worker must be running** or reminders, event email, designs and exports stop.
+7. **HTTPS.** Run `sudo certbot certonly --nginx -d your-domain`, install [deploy/nginx.conf](deploy/nginx.conf) with your domain, then `sudo nginx -t && sudo systemctl reload nginx`.
+8. **First admin.** On the server:
+   ```bash
+   sudo -u techsara npm run admin:bootstrap -- --email you@techsarasolutions.com --name "Your Name"
+   ```
+   It prints a sign-in link that works once within 15 minutes. Use it to save the SMTP settings, after which everyone signs in with emailed codes. The same command recovers access later.
+
+Later releases: [deploy/update.sh](deploy/update.sh), which needs sudo rights to restart the two services. Logs: `journalctl -u techsara-web -u techsara-worker -f`. Health check: `/api/health`.
+
+## Before the real event
+
+1. **Branding & Music**: upload the site logo, the print logo for dark and light shirts, and the music track.
+2. **Event Settings**: set the order cutoff, vendor print size and DPI, and the shirt sizes and colours your vendor stocks.
+3. **Email & Templates**: save the SMTP server and send a test.
+4. **Employees**: import the roster.
+
+Set print size and logos before approving designs. Approved artwork is frozen, so later changes apply only to new revisions.
+
+## How it behaves
+
+- **One turn at a time.** A database index allows only one open turn per chain, and each submission locks the chain. Reopening an earlier turn pauses the open one, which then gets a fresh deadline.
+- **Frozen artwork.** Each design revision stores its own outlined vector sheets. Cards, the confirmation, the 3D texture and vendor files are all made from those same files.
+- **Orders.** Every submission is a new order revision. Changing an exported order flags it, and the next ZIP names the revision it replaces. Once marked Ordered, only an admin can reopen it.
+- **Who can read feedback.** Its author, and admins with “Can read feedback”. Each opening is logged. Designs contain excerpts, so any admin can see the printed words.
+- **Email.** Codes send immediately and are never stored or logged. Event emails are queued, tried up to five times, and sent once. If a send is interrupted and the outcome is unknown, it is marked failed for an admin to retry rather than risk a duplicate.
+- **Printable characters.** The built-in fonts cover Latin scripts. Emoji and other scripts are flagged and block approval; upload artwork for those.
+
+## Where things are
+
+| Path | What |
+|---|---|
+| `src/server/` | Event rules: auth, roster, chains, designs, orders, exports, email |
+| `src/server/art/` | Artwork layouts, print renderer, mockups |
+| `src/components/shirt/` | 3D shirt and reveal |
+| `src/app/` | Employee portal, admin dashboard, protected file routes |
+| `worker/` | Background jobs |
+| `scripts/build-shirt-mesh.ts` | Generates the shirt model. Run `npm run build:shirt` after changing it |
+
+Bundled fonts use the SIL Open Font License; see `assets/fonts`.

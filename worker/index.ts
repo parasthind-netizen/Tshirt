@@ -1,0 +1,52 @@
+import { publishDueChains, remindOpenTurns } from '@/server/chains';
+import { db } from '@/server/db';
+import { generatePendingDesigns } from '@/server/designs';
+import { deliverQueuedEmail } from '@/server/email';
+import { buildNextExport } from '@/server/exports';
+import { remindSelections } from '@/server/orders';
+
+async function cleanUp() {
+  const now = Date.now();
+  await db.session.deleteMany({ where: { expiresAt: { lt: new Date(now) } } });
+  await db.rateEvent.deleteMany({ where: { createdAt: { lt: new Date(now - 86_400_000) } } });
+  await db.otpCode.deleteMany({ where: { createdAt: { lt: new Date(now - 7 * 86_400_000) } } });
+}
+
+let stopping = false;
+const timers = new Set<() => void>();
+
+/** Runs a duty on its own cadence. One failure is logged and never stops the others. */
+async function every(seconds: number, name: string, duty: () => Promise<unknown>) {
+  while (!stopping) {
+    try {
+      await duty();
+    } catch (error) {
+      console.error(`[worker] ${name} failed`, error);
+    }
+    if (stopping) return;
+    await new Promise<void>((resolve) => {
+      const done = () => (clearTimeout(timer), timers.delete(done), resolve());
+      const timer = setTimeout(done, seconds * 1000);
+      timers.add(done);
+    });
+  }
+}
+
+const stop = () => {
+  stopping = true;
+  timers.forEach((wake) => wake());
+};
+process.on('SIGINT', stop);
+process.on('SIGTERM', stop);
+
+console.log('[worker] running: schedules, reminders, email, design drafts, vendor exports');
+await Promise.all([
+  every(5, 'scheduled chains', publishDueChains),
+  every(15, 'turn reminders', () => remindOpenTurns()),
+  every(60, 'selection reminders', () => remindSelections()),
+  every(3, 'design drafts', generatePendingDesigns),
+  every(3, 'email', deliverQueuedEmail),
+  every(3, 'vendor exports', buildNextExport),
+  every(3600, 'clean-up', cleanUp),
+]);
+await db.$disconnect();

@@ -1,0 +1,14 @@
+node_modules/
+.next/
+out/
+.data/
+storage/
+src/generated/
+.env
+.env.*
+!.env.example
+*.log
+*.tsbuildinfo
+next-env.d.ts
+tests/e2e/output/
+.DS_Store

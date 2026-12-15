@@ -1,0 +1,41 @@
+'use client';
+import { useRouter } from 'next/navigation';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { verifyOtp } from '@/app/actions/auth';
+import { Field } from './ui/bits';
+import { useAction } from './ui/use-action';
+
+export function OtpStep({ email, note, resend, onBack }: { email: string; note: ReactNode; resend: () => Promise<boolean>; onBack: () => void }) {
+  const [code, setCode] = useState('');
+  const [wait, setWait] = useState(45);
+  const { act, pending } = useAction();
+  const router = useRouter();
+  useEffect(() => {
+    if (wait <= 0) return;
+    const timer = setTimeout(() => setWait((w) => w - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [wait]);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const result = await act(() => verifyOtp(email, code), { refresh: false });
+    if (result) router.replace(result.data.next);
+    else setCode('');
+  };
+  return (
+    <form onSubmit={submit} className="space-y-5">
+      <p className="text-muted">{note}</p>
+      <Field label="6-digit code">
+        {(props) => (
+          <input {...props} className="input tabular !text-2xl tracking-[0.4em]" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" autoFocus required pattern="\d{6}" />
+        )}
+      </Field>
+      <button className="btn btn-primary w-full" disabled={pending || code.length !== 6}>{pending ? 'Checking…' : 'Continue'}</button>
+      <div className="flex flex-wrap justify-between gap-3 text-[0.925rem]">
+        <button type="button" className="link" onClick={onBack}>Use a different email</button>
+        <button type="button" className="link disabled:text-muted disabled:no-underline" disabled={wait > 0} onClick={async () => (await resend()) && setWait(45)}>
+          {wait > 0 ? `New code in ${wait}s` : 'Send a new code'}
+        </button>
+      </div>
+    </form>
+  );
+}

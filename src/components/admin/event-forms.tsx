@@ -1,0 +1,178 @@
+'use client';
+import { Plus, Trash2 } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { saveAdminAccess, saveEvent, saveFeedbackRules, savePrint, saveShirtOptions } from '@/app/actions/admin';
+import { Field, Notice } from '@/components/ui/bits';
+import { useAction } from '@/components/ui/use-action';
+import { luminance } from '@/lib/colour';
+import { duration, fromLocalInput, toLocalInput } from '@/lib/dates';
+import type { Question, Settings } from '@/lib/settings-schema';
+
+const Panel = ({ title, hint, children, onSave, button = 'Save', pending }: { title: string; hint?: ReactNode; children: ReactNode; onSave: () => void; button?: string; pending: boolean }) => (
+  <form className="glass p-5 sm:p-6" onSubmit={(e) => { e.preventDefault(); onSave(); }}>
+    <h2>{title}</h2>
+    {hint && <div className="hint mt-1">{hint}</div>}
+    <div className="mt-5 space-y-5">{children}</div>
+    <button className="btn btn-primary mt-6" disabled={pending}>{button}</button>
+  </form>
+);
+const numbers = (text: string) => text.split(/[,\s]+/).filter(Boolean).map(Number);
+
+export function EventIdentity({ event }: { event: Settings['event'] }) {
+  const [form, setForm] = useState({ title: event.title, welcomeHeading: event.welcomeHeading, welcomeBody: event.welcomeBody, background: event.background, accent: event.accent });
+  const { act, pending } = useAction();
+  return (
+    <Panel title="Event" pending={pending} button="Save event" onSave={() => act(() => saveEvent(form), { success: 'Event saved.' })}>
+      <Field label="Event name">{(p) => <input {...p} className="input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} maxLength={80} required />}</Field>
+      <Field label="Welcome headline">{(p) => <input {...p} className="input" value={form.welcomeHeading} onChange={(e) => setForm({ ...form, welcomeHeading: e.target.value })} maxLength={100} required />}</Field>
+      <Field label="Welcome text">{(p) => <textarea {...p} className="input" rows={4} value={form.welcomeBody} onChange={(e) => setForm({ ...form, welcomeBody: e.target.value })} maxLength={600} />}</Field>
+      <div className="flex flex-wrap gap-6">
+        <Field label="Background">{(p) => <input {...p} type="color" className="input" value={form.background} onChange={(e) => setForm({ ...form, background: e.target.value })} />}</Field>
+        <Field label="Accent">{(p) => <input {...p} type="color" className="input" value={form.accent} onChange={(e) => setForm({ ...form, accent: e.target.value })} />}</Field>
+        <div className="grid min-w-40 flex-1 place-items-center rounded-xl border border-line px-4 py-3" style={{ background: form.background, color: '#eaf4ff' }}><span>Sample <strong style={{ color: form.accent }}>accent</strong></span></div>
+      </div>
+    </Panel>
+  );
+}
+
+export function DatesForm({ event, orders }: { event: Settings['event']; orders: number }) {
+  const [tz, setTz] = useState(event.timezone);
+  const [form, setForm] = useState({ startsAt: toLocalInput(event.startsAt, tz), endsAt: toLocalInput(event.endsAt, tz), selectionDeadline: toLocalInput(event.selectionDeadline, tz) });
+  const { act, pending } = useAction();
+  const zones = [...new Set(['Asia/Kolkata', ...Intl.supportedValuesOf('timeZone')])];
+  const date = (key: keyof typeof form, label: string, hint?: string) => <Field label={label} hint={hint}>{(p) => <input {...p} type="datetime-local" className="input" value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />}</Field>;
+  return (
+    <Panel title="Dates" pending={pending} button="Save dates" onSave={() => act(() => saveEvent({ timezone: tz, startsAt: fromLocalInput(form.startsAt, tz), endsAt: fromLocalInput(form.endsAt, tz), selectionDeadline: fromLocalInput(form.selectionDeadline, tz) }), { success: 'Dates saved.' })}>
+      <div className="grid gap-5 sm:grid-cols-2">{date('startsAt', 'Event starts')}{date('endsAt', 'Event ends')}</div>
+      {date('selectionDeadline', 'T-shirt order cutoff', `Employees can change their shirt until then.${orders ? ` ${orders} submitted ${orders === 1 ? 'order is' : 'orders are'} kept either way.` : ''}`)}
+      <Field label="Time zone">{(p) => <select {...p} className="input" value={tz} onChange={(e) => setTz(e.target.value)}>{zones.map((z) => <option key={z}>{z}</option>)}</select>}</Field>
+    </Panel>
+  );
+}
+
+export function DomainsForm({ domains }: { domains: string[] }) {
+  const [text, setText] = useState(domains.join('\n'));
+  const { act, pending } = useAction();
+  return (
+    <Panel title="Allowed email domains" hint="Only these addresses can be imported or registered." pending={pending} button="Save domains" onSave={() => act(() => saveEvent({ allowedDomains: text.split(/[\s,]+/).map((d) => d.replace(/^@/, '').toLowerCase()).filter(Boolean) }), { success: 'Domains saved.' })}>
+      <Field label="One domain per line" hint="Removing a domain stops new registrations. People already registered can still sign in.">{(p) => <textarea {...p} className="input" rows={3} value={text} onChange={(e) => setText(e.target.value)} />}</Field>
+    </Panel>
+  );
+}
+
+const ROLES = { headline: 'Main line on the shirt', strength: 'Strength', example: 'Supporting excerpt', none: 'Not used on the shirt' } as const;
+
+export function FeedbackRules({ initial, activeChains }: { initial: Settings['feedback']; activeChains: number }) {
+  const [questions, setQuestions] = useState(initial.questions);
+  const [hours, setHours] = useState(String(initial.turnDurationMinutes / 60));
+  const [turnReminders, setTurnReminders] = useState(initial.reminderMinutesBefore.map((m) => m / 60).join(', '));
+  const [shirtReminders, setShirtReminders] = useState(initial.selectionReminderHoursBefore.join(', '));
+  const { act, pending } = useAction();
+  const edit = (i: number, patch: Partial<Question>) => setQuestions((qs) => qs.map((q, j) => (j === i ? { ...q, ...patch } : q)));
+  const save = () => act(() => saveFeedbackRules({
+    questions, turnDurationMinutes: Math.round(Number(hours) * 60), reminderMinutesBefore: numbers(turnReminders).map((h) => Math.round(h * 60)), selectionReminderHoursBefore: numbers(shirtReminders),
+  }), { success: 'Feedback rules saved.' });
+  return (
+    <Panel title="Feedback questions and timing" pending={pending} button="Save feedback rules" onSave={save}>
+      {activeChains > 0 && <Notice tone="accent"><p>{activeChains} running {activeChains === 1 ? 'chain keeps' : 'chains keep'} the questions and turn length they were published with. Changes apply to new chains. Reminder times apply to every open turn.</p></Notice>}
+      <ol className="space-y-4">
+        {questions.map((q, i) => (
+          <li key={q.id} className="grid gap-4 rounded-xl border border-line p-4 sm:grid-cols-2 lg:grid-cols-[2fr_1.2fr_6rem_6rem_auto] lg:items-end">
+            <Field label={`Question ${i + 1}`} className="sm:col-span-2 lg:col-span-1">{(p) => <input {...p} className="input" value={q.prompt} onChange={(e) => edit(i, { prompt: e.target.value })} required />}</Field>
+            <Field label="Use on the shirt">{(p) => <select {...p} className="input" value={q.role} onChange={(e) => edit(i, { role: e.target.value as Question['role'] })}>{Object.entries(ROLES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>}</Field>
+            <Field label="Min">{(p) => <input {...p} className="input" type="number" min={1} value={q.minChars} onChange={(e) => edit(i, { minChars: Number(e.target.value) })} required />}</Field>
+            <Field label="Max">{(p) => <input {...p} className="input" type="number" min={10} max={2000} value={q.maxChars} onChange={(e) => edit(i, { maxChars: Number(e.target.value) })} required />}</Field>
+            <button type="button" className="btn btn-quiet btn-icon" disabled={questions.length === 1} onClick={() => setQuestions((qs) => qs.filter((_, j) => j !== i))} aria-label={`Remove question ${i + 1}`}><Trash2 className="size-4" aria-hidden /></button>
+            <Field label="Help text" className="sm:col-span-2 lg:col-span-5">{(p) => <input {...p} className="input" value={q.help} maxLength={200} onChange={(e) => edit(i, { help: e.target.value })} />}</Field>
+          </li>
+        ))}
+      </ol>
+      {questions.length < 8 && <button type="button" className="btn btn-quiet btn-sm" onClick={() => setQuestions((qs) => [...qs, { id: `q${Date.now().toString(36)}`, prompt: '', help: '', role: 'none', minChars: 3, maxChars: 200 }])}><Plus className="size-4" aria-hidden />Add question</button>}
+      <div className="grid gap-5 sm:grid-cols-3">
+        <Field label="Turn length (hours)" hint={Number(hours) > 0 ? duration(Number(hours) * 60) : undefined}>{(p) => <input {...p} className="input" type="number" step="any" min={0.1} value={hours} onChange={(e) => setHours(e.target.value)} required />}</Field>
+        <Field label="Turn reminders" hint="Hours before the deadline, such as 4, 1">{(p) => <input {...p} className="input" value={turnReminders} onChange={(e) => setTurnReminders(e.target.value)} />}</Field>
+        <Field label="Shirt selection reminders" hint="Hours before the order cutoff">{(p) => <input {...p} className="input" value={shirtReminders} onChange={(e) => setShirtReminders(e.target.value)} />}</Field>
+      </div>
+    </Panel>
+  );
+}
+
+type Size = { id?: string; label: string; active: boolean };
+type Colour = { id?: string; name: string; hex: string; tone: 'DARK' | 'LIGHT'; active: boolean };
+
+export function ShirtOptionsForm({ sizes: s0, colours: c0, orders }: { sizes: Size[]; colours: Colour[]; orders: number }) {
+  const [sizes, setSizes] = useState(s0);
+  const [colours, setColours] = useState(c0);
+  const { act, pending } = useAction();
+  const size = (i: number, patch: Partial<Size>) => setSizes((all) => all.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  const colour = (i: number, patch: Partial<Colour>) => setColours((all) => all.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  return (
+    <Panel title="T-shirt sizes and colours" hint={orders ? `${orders} submitted ${orders === 1 ? 'order keeps' : 'orders keep'} the size and colour chosen at the time.` : 'Match these to what your vendor stocks.'} pending={pending} button="Save options" onSave={() => act(() => saveShirtOptions({ sizes, colours }), { success: 'Shirt options saved.' })}>
+      <div className="grid gap-8 lg:grid-cols-[1fr_1.7fr]">
+        <div><h3 className="mb-3">Sizes</h3>
+          <ul className="space-y-2">{sizes.map((s, i) => (
+            <li key={s.id ?? `new-${i}`} className="flex items-center gap-3">
+              <input className="input" aria-label={`Size ${i + 1}`} value={s.label} onChange={(e) => size(i, { label: e.target.value })} maxLength={20} required />
+              <label className="flex items-center gap-2 text-[0.9rem]"><input type="checkbox" className="check" checked={s.active} onChange={(e) => size(i, { active: e.target.checked })} />On</label>
+              <button type="button" className="btn btn-quiet btn-sm btn-icon shrink-0" aria-label={`Remove ${s.label || 'size'}`} onClick={() => setSizes((all) => all.filter((_, j) => j !== i))}><Trash2 className="size-4" aria-hidden /></button>
+            </li>))}</ul>
+          <button type="button" className="btn btn-quiet btn-sm mt-3" onClick={() => setSizes((all) => [...all, { label: '', active: true }])}><Plus className="size-4" aria-hidden />Add size</button>
+        </div>
+        <div><h3 className="mb-3">Colours</h3>
+          <ul className="space-y-2">{colours.map((c, i) => (
+            <li key={c.id ?? `new-${i}`} className="flex flex-wrap items-center gap-3 sm:flex-nowrap">
+              <input type="color" className="input shrink-0" aria-label={`Shade of ${c.name || 'new colour'}`} value={c.hex} onChange={(e) => colour(i, { hex: e.target.value, tone: luminance(e.target.value) > 0.22 ? 'LIGHT' : 'DARK' })} />
+              <input className="input min-w-32 flex-1" aria-label={`Colour ${i + 1} name`} value={c.name} onChange={(e) => colour(i, { name: e.target.value })} maxLength={40} required />
+              <select className="input !w-auto" aria-label={`Artwork for ${c.name || 'new colour'}`} value={c.tone} onChange={(e) => colour(i, { tone: e.target.value as Colour['tone'] })}><option value="DARK">Light artwork</option><option value="LIGHT">Dark artwork</option></select>
+              <label className="flex items-center gap-2 text-[0.9rem]"><input type="checkbox" className="check" checked={c.active} onChange={(e) => colour(i, { active: e.target.checked })} />On</label>
+              <button type="button" className="btn btn-quiet btn-sm btn-icon shrink-0" aria-label={`Remove ${c.name || 'colour'}`} onClick={() => setColours((all) => all.filter((_, j) => j !== i))}><Trash2 className="size-4" aria-hidden /></button>
+            </li>))}</ul>
+          <button type="button" className="btn btn-quiet btn-sm mt-3" onClick={() => setColours((all) => [...all, { name: '', hex: '#7a8794', tone: 'DARK', active: true }])}><Plus className="size-4" aria-hidden />Add colour</button>
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
+export function PrintForm({ initial, approved }: { initial: Settings['print']; approved: number }) {
+  const [form, setForm] = useState(initial);
+  const { act, pending } = useAction();
+  const field = (key: keyof typeof form, label: string, min: number, max: number, step: number | 'any' = 'any') => <Field label={label}>{(p) => <input {...p} className="input" type="number" min={min} max={max} step={step} value={form[key]} onChange={(e) => setForm({ ...form, [key]: Number(e.target.value) })} required />}</Field>;
+  return (
+    <Panel title="Print files" hint="Ask your vendor for these before you approve designs." pending={pending} button="Save print settings" onSave={() => act(() => savePrint(form), { success: 'Print settings saved.' })}>
+      {approved > 0 && <Notice><p>{approved} approved {approved === 1 ? 'set keeps its' : 'sets keep their'} layout. On export, existing artwork is fitted inside the new size without stretching.</p></Notice>}
+      <div className="grid grid-cols-2 gap-4">{field('frontWidthIn', 'Front width (in)', 4, 20)}{field('frontHeightIn', 'Front height (in)', 4, 24)}{field('backWidthIn', 'Back width (in)', 4, 20)}{field('backHeightIn', 'Back height (in)', 4, 24)}{field('marginIn', 'Safe margin (in)', 0, 2)}{field('dpi', 'Resolution (DPI)', 72, 600, 1)}</div>
+      <p className="hint">Back files will be {Math.round(form.backWidthIn * form.dpi).toLocaleString('en')} × {Math.round(form.backHeightIn * form.dpi).toLocaleString('en')} px.</p>
+    </Panel>
+  );
+}
+
+export function AdminAccess({ admins, me }: { admins: { id: string; name: string; email: string; canReviewFeedback: boolean }[]; me: string }) {
+  const [form, setForm] = useState({ name: '', email: '', canReviewFeedback: false });
+  const { act, pending } = useAction();
+  return (
+    <section className="glass p-5 sm:p-6">
+      <h2>Admins</h2>
+      <p className="hint mt-1">Reading raw feedback is a separate permission, and every opening is recorded.</p>
+      <ul className="mt-4 divide-y divide-line">
+        {admins.map((a) => (
+          <li key={a.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+            <div className="min-w-0"><p className="font-medium">{a.name}{a.id === me && ' (you)'}</p><p className="truncate text-[0.9rem] text-muted">{a.email}</p></div>
+            <div className="flex items-center gap-3">
+              <label className="flex items-center gap-2 text-[0.9rem]"><input type="checkbox" className="check" checked={a.canReviewFeedback} disabled={pending} onChange={(e) => act(() => saveAdminAccess({ ...a, canReviewFeedback: e.target.checked, active: true }), { success: 'Access updated.' })} />Can read feedback</label>
+              {a.id !== me && <button type="button" className="btn btn-danger btn-sm" disabled={pending} onClick={() => act(() => saveAdminAccess({ ...a, canReviewFeedback: false, active: false }), { success: `${a.name} is no longer an admin.` })}>Remove</button>}
+            </div>
+          </li>
+        ))}
+      </ul>
+      <form className="mt-4 space-y-4 border-t border-line pt-5" onSubmit={async (e) => { e.preventDefault(); if (await act(() => saveAdminAccess({ ...form, active: true }), { success: 'Admin added. They sign in with an email code.' })) setForm({ name: '', email: '', canReviewFeedback: false }); }}>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Name">{(p) => <input {...p} className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />}</Field>
+          <Field label="Company email">{(p) => <input {...p} className="input" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required />}</Field>
+        </div>
+        <label className="flex items-center gap-3"><input type="checkbox" className="check" checked={form.canReviewFeedback} onChange={(e) => setForm({ ...form, canReviewFeedback: e.target.checked })} />Can read raw feedback</label>
+        <button className="btn btn-quiet" disabled={pending}>Add admin</button>
+      </form>
+    </section>
+  );
+}

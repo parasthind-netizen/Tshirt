@@ -21,10 +21,10 @@ export const currentUser = cache(async (): Promise<SessionUser | null> => {
   return token ? readSession(token) : null;
 });
 
-/** nginx overwrites X-Real-IP, so clients cannot choose their own value. */
+/** The proxy overwrites env.clientIpHeader (X-Real-IP from nginx, CF-Connecting-IP from Cloudflare), so clients cannot choose their own value. */
 export const clientIp = async () => {
   const h = await headers();
-  return h.get('x-real-ip') ?? h.get('x-forwarded-for')?.split(',').pop()?.trim() ?? 'local';
+  return h.get(env.clientIpHeader) ?? h.get('x-forwarded-for')?.split(',').pop()?.trim() ?? 'local';
 };
 
 // ── Page guards. Every page calls one; layouts alone are not re-run on navigation. ──

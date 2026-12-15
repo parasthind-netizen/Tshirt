@@ -1,0 +1,17 @@
+.git
+.github
+node_modules
+.next
+out
+.data
+storage
+src/generated
+.env
+.env.*
+*.pem
+*.log
+*.tsbuildinfo
+next-env.d.ts
+tests/e2e/output
+Dockerfile
+.dockerignore

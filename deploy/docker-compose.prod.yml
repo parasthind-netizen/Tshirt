@@ -1,0 +1,130 @@
+# Production stack for event.techsarasolutions.com, used by the CI/CD pipeline (.github/workflows/ci-cd.yml).
+# Lives on the server at /opt/event/docker-compose.yml next to /opt/event/.env (secrets, never in git).
+# The image is built by GitHub Actions and pulled from GHCR; nothing is built on the host.
+# HTTPS is terminated by Cloudflare: cloudflared connects out to Cloudflare and forwards
+# event.techsarasolutions.com -> http://web:3000. No inbound ports are published.
+# Sized for a 1 GB t4g.micro with 2 GB swap. Raise limits on a bigger instance.
+name: event
+
+x-app-env: &app-env
+  NODE_ENV: production
+  DATABASE_URL: postgresql://${POSTGRES_USER:-techsara}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-techsara_event}
+  APP_URL: https://${DOMAIN:?set DOMAIN in .env}
+  APP_SECRET: ${APP_SECRET:?set APP_SECRET in .env}
+  # Cloudflare overwrites CF-Connecting-IP with the visitor's address; rate limits key on it.
+  CLIENT_IP_HEADER: cf-connecting-ip
+  STORAGE_DRIVER: local
+  LOCAL_STORAGE_DIR: /data/storage
+  # Real email only. SMTP is saved in the admin dashboard (Email & Templates).
+  MAIL_CATCHER_URL: ""
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_TLS: ${SMTP_TLS:-starttls}
+  SMTP_USERNAME: ${SMTP_USERNAME:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_FROM_NAME: ${SMTP_FROM_NAME:-Techsara Events}
+  SMTP_FROM_ADDRESS: ${SMTP_FROM_ADDRESS:-}
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-techsara}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-techsara_event}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    command: ["postgres", "-c", "max_connections=40", "-c", "shared_buffers=64MB", "-c", "work_mem=4MB", "-c", "timezone=UTC"]
+    shm_size: 128mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    logging: *logging
+
+  migrate:
+    image: ${IMAGE:?set IMAGE}
+    restart: "no"
+    command: ["node", "node_modules/prisma/build/index.js", "migrate", "deploy"]
+    environment: *app-env
+    depends_on:
+      db:
+        condition: service_healthy
+    logging: *logging
+
+  web:
+    image: ${IMAGE:?set IMAGE}
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      NODE_OPTIONS: --max-old-space-size=320
+    volumes:
+      - storage:/data/storage
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+    stop_grace_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+    logging: *logging
+
+  worker:
+    image: ${IMAGE:?set IMAGE}
+    restart: unless-stopped
+    command: ["node", "node_modules/tsx/dist/cli.mjs", "worker/index.ts"]
+    environment:
+      <<: *app-env
+      NODE_OPTIONS: --max-old-space-size=320
+    volumes:
+      - storage:/data/storage
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    stop_grace_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+    logging: *logging
+
+  cloudflared:
+    image: cloudflare/cloudflared:2025.11.1
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN in .env}
+    depends_on:
+      - web
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+    logging: *logging
+
+volumes:
+  pgdata:
+  storage:

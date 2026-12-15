@@ -1,0 +1,126 @@
+# CI/CD for the Techsara Feedback Chain & T-Shirt Reveal site.
+#  - Every push / PR: typecheck, tests (real PostgreSQL), production build.
+#  - Push to main (after CI passes): build an arm64 image -> GHCR, then SSH to EC2 and roll it out.
+#
+# Repository secrets (Settings -> Secrets and variables -> Actions):
+#   EC2_HOST     44.212.48.6 (attach an Elastic IP so it never changes)
+#   EC2_USER     ec2-user
+#   EC2_SSH_KEY  full contents of tshirt.pem
+# Server secrets (DB password, APP_SECRET, Cloudflare tunnel token) live only in /opt/event/.env on the host.
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE_NAME: ghcr.io/${{ github.repository }}
+
+jobs:
+  ci:
+    name: Typecheck, test, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - name: Build
+        run: npm run build
+        env:
+          DATABASE_URL: postgresql://build:build@127.0.0.1:5432/build
+          NEXT_TELEMETRY_DISABLED: 1
+
+  image:
+    name: Build & push arm64 image
+    needs: ci
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        run: |
+          name=$(echo "$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')
+          echo "image=$name:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "latest=$name:latest" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          push: true
+          build-args: APP_VERSION=sha-${{ github.sha }}
+          tags: |
+            ${{ steps.meta.outputs.image }}
+            ${{ steps.meta.outputs.latest }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy to EC2
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: https://event.techsarasolutions.com
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check secrets
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          for s in EC2_HOST EC2_USER EC2_SSH_KEY; do
+            [ -n "${!s}" ] || { echo "::error::Repository secret $s is not set (Settings -> Secrets and variables -> Actions)."; exit 1; }
+          done
+      - name: Configure SSH
+        env:
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/deploy.pem
+          chmod 600 ~/.ssh/deploy.pem
+          ssh-keyscan -H "${{ secrets.EC2_HOST }}" >> ~/.ssh/known_hosts
+      - name: Upload compose + deploy script
+        run: |
+          target="${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}"
+          scp -i ~/.ssh/deploy.pem deploy/docker-compose.prod.yml "$target:/opt/event/docker-compose.yml"
+          scp -i ~/.ssh/deploy.pem deploy/remote-deploy.sh "$target:/opt/event/remote-deploy.sh"
+      - name: Roll out
+        run: |
+          ssh -i ~/.ssh/deploy.pem "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}" \
+            "GHCR_USER='${{ github.actor }}' GHCR_TOKEN='${{ secrets.GITHUB_TOKEN }}' bash /opt/event/remote-deploy.sh '${{ needs.image.outputs.image }}'"
+      - name: Public health check
+        run: |
+          for _ in $(seq 1 20); do
+            if curl -fsS https://event.techsarasolutions.com/api/health; then echo; exit 0; fi
+            sleep 6
+          done
+          echo "::warning::https://event.techsarasolutions.com/api/health is not reachable. Check the tunnel's public hostname in Cloudflare."

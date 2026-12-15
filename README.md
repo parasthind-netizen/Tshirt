@@ -46,33 +46,60 @@ npm run test:e2e    # the full event in Chrome, against the production build and
 
 The browser test saves screenshots in `tests/e2e/output`. All tests use their own databases and never touch your local data.
 
-## Deploy to AWS EC2
+## Deploy
 
-These steps assume Ubuntu 24.04, a domain pointing at the instance, and security group ports 80 and 443 open. Use at least 2 GB of memory; builds need it.
+Production runs at **https://event.techsarasolutions.com** on an AWS EC2 t4g.micro (Amazon Linux 2023, arm64) with Docker Compose. HTTPS is handled by a Cloudflare Tunnel, so the server opens no inbound ports.
 
-1. **Database.** Create an RDS PostgreSQL 16+ instance reachable only from the EC2 security group, with automated backups on.
-2. **Files.** Create an S3 bucket with Block Public Access on. Attach an IAM role to the instance using [deploy/s3-policy.json](deploy/s3-policy.json). No access keys are needed.
-3. **Server.** Install Node 22+, nginx, git and certbot, then:
-   ```bash
-   sudo useradd -r -m -s /bin/bash techsara
-   sudo mkdir -p /srv/techsara-event && sudo chown techsara /srv/techsara-event
-   sudo -u techsara git clone https://github.com/parasthind-netizen/Tshirt.git /srv/techsara-event
-   ```
-4. **Environment.** Copy `.env.example` to `/srv/techsara-event/.env`, then `chmod 600` it. Set:
-   - `DATABASE_URL` (add `?sslmode=verify-full` and the RDS CA for RDS), `APP_URL=https://your-domain`
-   - `APP_SECRET`, freshly generated. Keep a copy somewhere safe: changing it signs everyone out and makes the saved SMTP credential unreadable.
-   - `STORAGE_DRIVER=s3`, `S3_BUCKET`, `S3_REGION`
-   - `MAIL_CATCHER_URL=""`. If this is set, no real email is ever sent.
-5. **Build.** As `techsara`: `npm ci && npm run db:migrate && npm run build`
-6. **Services.** Copy the two `.service` files from [deploy/](deploy/) to `/etc/systemd/system/`, then `sudo systemctl enable --now techsara-web techsara-worker`. **The worker must be running** or reminders, event email, designs and exports stop.
-7. **HTTPS.** Run `sudo certbot certonly --nginx -d your-domain`, install [deploy/nginx.conf](deploy/nginx.conf) with your domain, then `sudo nginx -t && sudo systemctl reload nginx`.
-8. **First admin.** On the server:
-   ```bash
-   sudo -u techsara npm run admin:bootstrap -- --email you@techsarasolutions.com --name "Your Name"
-   ```
-   It prints a sign-in link that works once within 15 minutes. Use it to save the SMTP settings, after which everyone signs in with emailed codes. The same command recovers access later.
+| Service | What |
+|---|---|
+| `db` | PostgreSQL 18, data in the `event_pgdata` volume |
+| `migrate` | Runs `prisma migrate deploy`, then exits |
+| `web` | `next start` on port 3000 (inside the Docker network only) |
+| `worker` | Background jobs. **Must be running** or reminders, email, designs and exports stop |
+| `cloudflared` | Tunnel `event`; Cloudflare forwards `event.techsarasolutions.com` to `http://web:3000` |
 
-Later releases: [deploy/update.sh](deploy/update.sh), which needs sudo rights to restart the two services. Logs: `journalctl -u techsara-web -u techsara-worker -f`. Health check: `/api/health`.
+Uploads (logos, music, artwork, ZIPs) are stored in the `event_storage` volume.
+
+### CI/CD
+
+[.github/workflows/ci-cd.yml](.github/workflows/ci-cd.yml) runs on every push and PR: typecheck, tests, build. On `main` it also builds an arm64 image, pushes it to `ghcr.io/parasthind-netizen/tshirt`, then deploys it over SSH with [deploy/remote-deploy.sh](deploy/remote-deploy.sh). The deploy backs up the database (keeping the last 10 backups in `/opt/event/backups`), migrates, starts the new release and waits for `/api/health`. If the new release is not healthy, it rolls back to the previous image.
+
+Repository secrets (Settings → Secrets and variables → Actions):
+
+| Secret | Value |
+|---|---|
+| `EC2_HOST` | the instance's public IP (attach an Elastic IP so it never changes) |
+| `EC2_USER` | `ec2-user` |
+| `EC2_SSH_KEY` | the full contents of the instance's `.pem` key |
+
+### Server
+
+Everything lives in `/opt/event`: `docker-compose.yml` and `remote-deploy.sh` (both uploaded by CI), `.current-image`, `backups/`, and `.env` (mode 600, never in git):
+
+```bash
+DOMAIN=event.techsarasolutions.com
+POSTGRES_PASSWORD=...   # random
+APP_SECRET=...          # 48 random bytes. Keep a copy: changing it signs everyone out and makes the saved SMTP credential unreadable
+TUNNEL_TOKEN=...        # from Cloudflare Zero Trust -> Networks -> Tunnels -> event
+```
+
+In Cloudflare, the tunnel needs a public hostname: `event.techsarasolutions.com`, service `HTTP`, URL `web:3000`.
+
+Common commands on the server:
+
+```bash
+cd /opt/event
+alias dc='sudo IMAGE=$(cat .current-image) docker compose --env-file .env'
+dc ps                                   # status
+dc logs -f web worker                   # logs
+dc exec web npm run admin:bootstrap -- --email you@techsarasolutions.com --name "Your Name"   # first admin / recover access
+bash remote-deploy.sh ghcr.io/parasthind-netizen/tshirt:sha-abc1234                          # deploy or roll back to a given build
+dc exec -T db pg_restore -U techsara -d techsara_event --clean < backups/db-<stamp>.dump      # restore a backup
+```
+
+`admin:bootstrap` prints a sign-in link that works once within 15 minutes. Use it to save the SMTP settings, after which everyone signs in with emailed codes.
+
+For S3 file storage instead of the local volume, attach an instance role with [deploy/s3-policy.json](deploy/s3-policy.json) and set `STORAGE_DRIVER=s3`, `S3_BUCKET` and `S3_REGION` in the compose file.
 
 ## Before the real event
 

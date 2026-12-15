@@ -12,3 +12,6 @@ src/generated/
 next-env.d.ts
 tests/e2e/output/
 .DS_Store
+# SSH keys and certificates never belong in git
+*.pem
+*.key

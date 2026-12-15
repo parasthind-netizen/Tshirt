@@ -34,6 +34,10 @@ export const env = {
       prefix: process.env.S3_PREFIX || '',
     };
   },
+  /** Header the proxy in front of the app overwrites with the visitor's address: x-real-ip behind nginx, cf-connecting-ip behind Cloudflare. */
+  get clientIpHeader() {
+    return (process.env.CLIENT_IP_HEADER || 'x-real-ip').toLowerCase();
+  },
   get mailCatcherUrl() {
     return process.env.MAIL_CATCHER_URL || '';
   },

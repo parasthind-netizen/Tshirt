@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { AuthShell } from '@/components/auth-shell';
+import { setupCodeOpen } from '@/server/auth';
 import { currentUser } from '@/server/session';
 import { LoginForm } from './form';
 
@@ -11,7 +12,7 @@ export default async function LoginPage() {
   if (user) redirect(user.role === 'ADMIN' ? '/admin' : '/portal');
   return (
     <AuthShell title="Sign in" intro="We’ll email you a one-time code.">
-      <LoginForm />
+      <LoginForm setup={await setupCodeOpen()} />
     </AuthShell>
   );
 }

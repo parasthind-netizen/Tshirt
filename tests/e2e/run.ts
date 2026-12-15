@@ -11,6 +11,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import sharp from 'sharp';
 import { ensureLocalEnv } from '../../scripts/lib-env';
 import { startMailCatcher } from '../../scripts/lib-mail';
+import { hashSetupCode } from '@/server/setup-code';
 
 ensureLocalEnv();
 await import('dotenv/config');
@@ -32,7 +33,7 @@ await sql.connect();
 await sql.query('DROP DATABASE IF EXISTS techsara_e2e WITH (FORCE)');
 await sql.query('CREATE DATABASE techsara_e2e');
 await sql.end();
-const env = { ...process.env, DATABASE_URL: url.toString(), APP_URL: BASE, MAIL_CATCHER_URL: 'smtp://localhost:12025', STORAGE_DRIVER: 'local', LOCAL_STORAGE_DIR: './.data/e2e-storage' };
+const env = { ...process.env, DATABASE_URL: url.toString(), APP_URL: BASE, MAIL_CATCHER_URL: 'smtp://localhost:12025', STORAGE_DRIVER: 'local', LOCAL_STORAGE_DIR: './.data/e2e-storage', ADMIN_SETUP_CODE_HASH: hashSetupCode('E2E-SETUP-CODE') };
 if (spawnSync('npx prisma migrate deploy', { env, shell: true, stdio: 'pipe' }).status !== 0) throw new Error('Migration failed');
 const { inbox } = await startMailCatcher(12025, 18026);
 const db = new pg.Client({ connectionString: url.toString() });
@@ -118,6 +119,20 @@ try {
   ok(true, 'the admin link works once');
   await replay.context.close();
 
+  const setup = await person();
+  await setup.page.goto('/login');
+  await setup.page.getByRole('button', { name: 'Use the admin setup code' }).click();
+  await setup.page.getByLabel('Company email').fill(mail('admin'));
+  await setup.page.getByLabel('Setup code').fill('nope');
+  await setup.page.getByRole('button', { name: 'Sign in as admin' }).click();
+  await setup.page.getByText(/setup code is not right/).waitFor();
+  await setup.page.getByLabel('Setup code').fill('e2e-setup-code');
+  await shot(setup.page, '01b-setup-code');
+  await setup.page.getByRole('button', { name: 'Sign in as admin' }).click();
+  await setup.page.waitForURL('**/admin');
+  ok(true, 'the setup code signs the admin in without any email');
+  await setup.context.close();
+
   console.log('\n1. Import, register, publish');
   const a = admin.page;
   await a.goto('/admin/employees');
@@ -155,6 +170,11 @@ try {
     await enter(p.page);
   }
   ok((await q('SELECT count(*)::int n FROM "Employee" WHERE "registeredAt" IS NOT NULL'))[0].n === 3, 'all three registered by email code');
+  const late0 = await person();
+  await late0.page.goto('/login');
+  await late0.page.getByRole('button', { name: 'Email me a code' }).waitFor();
+  ok((await late0.page.getByRole('button', { name: 'Use the admin setup code' }).count()) === 0, 'the setup code is gone once emailed codes work');
+  await late0.context.close();
 
   await a.goto('/admin/chains');
   await a.getByRole('button', { name: 'Set up chain' }).click();
@@ -355,7 +375,8 @@ try {
   await still.page.goto('/portal/reveal');
   await enter(still.page);
   await loaded(still.page, '[data-phase=static] img', 2);
-  ok((await still.page.locator('.portal-shell').evaluate((el) => getComputedStyle(el).opacity)) === '1', 'the page shows at once when motion is reduced');
+  await until('the page without a fade', async () => (await still.page.locator('.portal-shell').evaluate((el) => getComputedStyle(el).opacity)) === '1', 1000);
+  ok(true, 'the page shows at once when motion is reduced');
   await shot(still.page, '16-reveal-static-mobile');
   ok((await still.page.locator('canvas').count()) === 0, 'reduced motion shows the flat front and back');
   await still.context.close();

@@ -5,6 +5,7 @@ import { Timeline } from '@/components/admin/timeline';
 import { Live } from '@/components/portal/live';
 import { Notice, PageHead } from '@/components/ui/bits';
 import { duration, formatWhen } from '@/lib/dates';
+import { setupCodeOpen } from '@/server/auth';
 import { db } from '@/server/db';
 import { mailMode } from '@/server/email';
 import { overview } from '@/server/overview';
@@ -24,8 +25,8 @@ const Row = ({ href, title, detail }: { href: string; title: string; detail: str
 
 export default async function Overview() {
   await requireAdmin();
-  const [o, event, smtp, branding, recent] = await Promise.all([
-    overview(), getSetting('event'), getSetting('smtp'), getSetting('branding'), db.activity.findMany({ orderBy: { id: 'desc' }, take: 8, include: { employee: { select: { id: true, fullName: true } } } }),
+  const [o, event, smtp, branding, setupOpen, recent] = await Promise.all([
+    overview(), getSetting('event'), getSetting('smtp'), getSetting('branding'), setupCodeOpen(), db.activity.findMany({ orderBy: { id: 'desc' }, take: 8, include: { employee: { select: { id: true, fullName: true } } } }),
   ]);
   const stats: [label: string, value: string | number, detail: string, href: string, attention?: boolean][] = [
     ['Registered', `${o.registered} of ${o.rostered}`, 'active employees', '/admin/employees?show=unregistered'],
@@ -36,7 +37,8 @@ export default async function Overview() {
   ];
   const mode = mailMode(smtp);
   const setup = [
-    mode === 'none' && ['Set up email', 'Sign-in codes cannot be sent until an email server is saved.', '/admin/email'],
+    mode === 'none' && ['Set up email', 'Nobody else can sign in until an email server is saved. The admin setup code stays on until then.', '/admin/email'],
+    setupOpen && mode !== 'none' && ['Sign in once with an emailed code', 'That switches off the admin setup code, which still works until then.', '/admin/email'],
     !branding.printLogoOnDarkId && !branding.printLogoOnLightId && ['Upload the print logo', 'Shirt fronts use a placeholder wordmark.', '/admin/branding'],
     !event.selectionDeadline && ['Set the order cutoff', 'Selections stay open until you choose a date.', '/admin/settings'],
     !o.rostered && ['Import your roster', 'Only people on the roster can register.', '/admin/employees'],

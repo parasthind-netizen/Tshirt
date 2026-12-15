@@ -36,6 +36,30 @@ afterAll(async () => {
   await db.$disconnect();
 });
 
+describe('admin setup code', () => {
+  const boss = 'admin@techsarasolutions.com';
+  it('lets an existing admin in before email works, and nobody else', async () => {
+    await expect(auth.signInWithSetupCode(boss, 'wrong', '2.2.2.2')).rejects.toThrow(/not right/);
+    const session = await auth.signInWithSetupCode(boss, 'test-code-234', '2.2.2.2');
+    expect(await auth.readSession(session.token)).toMatchObject({ role: 'ADMIN' });
+    await expect(auth.signInWithSetupCode(mail('someone'), 'TESTCODE234', '2.2.2.2')).rejects.toThrow(/already has an admin/);
+    expect(await db.user.count()).toBe(1);
+  });
+  it('creates the first admin once, even when two people try together', async () => {
+    await db.user.update({ where: { email: boss }, data: { active: false } });
+    await expect(auth.signInWithSetupCode('x@gmail.com', 'TESTCODE234', '2.2.2.3')).rejects.toThrow(/company email/);
+    const tries = await Promise.allSettled([auth.signInWithSetupCode(mail('first.person'), 'TESTCODE234', '2.2.2.3'), auth.signInWithSetupCode(mail('second.person'), 'TESTCODE234', '2.2.2.3')]);
+    expect(tries.filter((t) => t.status === 'fulfilled')).toHaveLength(1);
+    expect(await db.user.count({ where: { role: 'ADMIN', active: true } })).toBe(1);
+    await db.user.deleteMany({ where: { email: { not: boss } } });
+    await db.user.update({ where: { email: boss }, data: { active: true } });
+  });
+  it('stops guessing', async () => {
+    for (let i = 0; i < 10; i++) await expect(auth.signInWithSetupCode(boss, `guess${i}`, '2.2.2.4')).rejects.toThrow(/not right/);
+    await expect(auth.signInWithSetupCode(boss, 'TESTCODE234', '2.2.2.4')).rejects.toThrow(/Too many/);
+  });
+});
+
 describe('roster import', () => {
   it('reports row errors and duplicates, then imports clean rows', async () => {
     const csv = `Employee ID,Full Name,Company Email,Department,Team,Active
@@ -72,6 +96,10 @@ describe('registration and sign-in', () => {
       people[name] = { id: user!.id, name: user!.name, employeeId: user!.employeeId! };
     }
     expect(await db.teamRequest.count()).toBe(0);
+  });
+  it('switches the setup code off once an emailed code has worked', async () => {
+    expect(await auth.setupCodeOpen()).toBe(false);
+    await expect(auth.signInWithSetupCode('admin@techsarasolutions.com', 'TESTCODE234', '2.2.2.5')).rejects.toThrow(/switched off/);
   });
   it('makes codes single-use, limits guesses and throttles requests', async () => {
     await expect(auth.verifyCode(mail('asha'), codeFor(mail('asha')), '1.1.1.1')).rejects.toThrow(/not right/);

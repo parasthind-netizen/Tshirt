@@ -99,6 +99,8 @@ dc exec -T db pg_restore -U techsara -d techsara_event --clean < backups/db-<sta
 
 `admin:bootstrap` prints a sign-in link that works once within 15 minutes. Use it to save the SMTP settings, after which everyone signs in with emailed codes.
 
+**Admin setup code.** Until email works, the sign-in page also offers “Use the admin setup code”. The first person to use it becomes the first admin; after that it only works with an existing admin’s email. It switches itself off the first time anyone signs in with an emailed code. Only its hash is in the repository. `npm run admin:setup-code` makes a new one, and `ADMIN_SETUP_CODE_HASH=off` in the server’s `.env` disables it.
+
 For S3 file storage instead of the local volume, attach an instance role with [deploy/s3-policy.json](deploy/s3-policy.json) and set `STORAGE_DRIVER=s3`, `S3_BUCKET` and `S3_REGION` in the compose file.
 
 ## Before the real event

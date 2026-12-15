@@ -18,6 +18,7 @@
     "db:migrate": "prisma migrate deploy",
     "demo:seed": "tsx scripts/seed-demo.ts",
     "admin:bootstrap": "tsx scripts/admin-bootstrap.ts",
+    "admin:setup-code": "tsx scripts/setup-code.ts",
     "build:shirt": "tsx scripts/build-shirt-mesh.ts && tsx scripts/render-shirt-plates.ts",
     "build:email-art": "tsx scripts/render-email-art.ts",
     "typecheck": "tsc --noEmit",

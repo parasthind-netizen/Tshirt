@@ -7,9 +7,11 @@ import { sendOtpEmail, queueEmail } from './email';
 import { env } from './env';
 import { AppError } from './errors';
 import { getSetting } from './settings';
+import { hashSetupCode, setupCodeHash } from './setup-code';
 import { claimTeam, employeeSnapshot } from './teams';
 
 export const OTP_MINUTES = 10;
+const EMAIL_SIGN_IN = 'Signed in with an email code';
 const MAX_ATTEMPTS = 5;
 const RESEND_SECONDS = 45;
 
@@ -131,7 +133,7 @@ export async function verifyCode(rawEmail: string, code: string, ip: string) {
   return db.$transaction(async (tx) => {
     const user = otp.purpose === 'REGISTRATION' ? await completeRegistration(tx, registrationInput.parse(otp.payload)) : await tx.user.findUnique({ where: { email }, include: { employee: true } });
     if (!user?.active || (user.role !== 'ADMIN' && !user.employee?.active)) throw new AppError('This account is not active. Ask the event team for help.');
-    await log(tx, { id: user.id, name: user.name }, { action: 'auth.signed_in', summary: 'Signed in with an email code', employeeId: user.employeeId, entity: ['User', user.id] });
+    await log(tx, { id: user.id, name: user.name }, { action: 'auth.signed_in', summary: EMAIL_SIGN_IN, employeeId: user.employeeId, entity: ['User', user.id] });
     return { ...(await createSession(tx, user)), role: user.role };
   });
 }
@@ -174,18 +176,23 @@ export const endSession = (token: string) => db.session.deleteMany({ where: { to
 
 // ── Admin access ──
 
+/** Give someone admin access, linking their roster entry if they have registered. */
+async function grantAdmin(tx: Tx, email: string, name: string) {
+  const employee = await tx.employee.findUnique({ where: { email } });
+  return tx.user.upsert({
+    where: { email },
+    update: { role: 'ADMIN', canReviewFeedback: true, active: true },
+    create: { email, name, role: 'ADMIN', canReviewFeedback: true, employeeId: employee?.registeredAt ? employee.id : null },
+  });
+}
+
 /** One-time sign-in link, created only from the server's own shell. Lets the first admin in before SMTP exists. */
 export async function createAdminLink(rawEmail: string, name: string) {
   const email = emailInput.parse(rawEmail);
   const token = randomToken();
   await db.$transaction(async (tx) => {
     const existing = await tx.user.findUnique({ where: { email } });
-    const employee = await tx.employee.findUnique({ where: { email } });
-    const user = await tx.user.upsert({
-      where: { email },
-      update: { role: 'ADMIN', canReviewFeedback: true, active: true },
-      create: { email, name, role: 'ADMIN', canReviewFeedback: true, employeeId: employee?.registeredAt ? employee.id : null },
-    });
+    const user = await grantAdmin(tx, email, name);
     await tx.otpCode.updateMany({ where: { email, purpose: 'ADMIN_LINK', consumedAt: null }, data: { consumedAt: new Date() } });
     await tx.otpCode.create({ data: { email, purpose: 'ADMIN_LINK', codeHash: keyedHash('admin-link', token), expiresAt: new Date(Date.now() + 15 * 60_000) } });
     await log(tx, { name: 'Server console' }, {
@@ -205,6 +212,37 @@ export async function redeemAdminLink(token: string, ip: string) {
   if (!user.active || user.role !== 'ADMIN') throw new AppError('This account is not an active admin.');
   await log(db, { id: user.id, name: user.name }, { action: 'auth.signed_in', summary: 'Signed in with a one-time admin link', employeeId: user.employeeId, entity: ['User', user.id] });
   return createSession(db, user);
+}
+
+/** Open until someone, anyone, signs in with an emailed code. That proves email works, so nobody needs another way in. */
+export async function setupCodeOpen() {
+  if (!setupCodeHash()) return false;
+  return !(await db.activity.findFirst({ where: { action: 'auth.signed_in', summary: EMAIL_SIGN_IN }, select: { id: true } }));
+}
+
+/** "anushka.rao@…" becomes "Anushka Rao". */
+const nameFromEmail = (email: string) => email.split('@')[0].split(/[._-]+/).filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join(' ') || 'Admin';
+
+/** Sign in as admin before email is set up. The first use creates the first admin; after that only existing admins can use it. */
+export async function signInWithSetupCode(rawEmail: string, code: string, ip: string) {
+  const email = emailInput.parse(rawEmail);
+  await rateLimit(`setup-code:${ip}`, 10, 15);
+  const expected = setupCodeHash();
+  if (!expected || !safeEqual(hashSetupCode(code), expected)) throw new AppError('That setup code is not right. Check it and try again.');
+  if (!(await setupCodeOpen())) throw new AppError('The setup code is switched off because email works now. Sign in with an emailed code.');
+  await assertAllowedDomain(email);
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('admins'))`;
+    const existing = await tx.user.findUnique({ where: { email } });
+    const isAdmin = existing?.role === 'ADMIN' && existing.active;
+    if (!isAdmin && (await tx.user.count({ where: { role: 'ADMIN', active: true } }))) {
+      throw new AppError('This site already has an admin. Use that admin’s email, or ask them to add you under Event Settings.');
+    }
+    const user = isAdmin ? existing : await grantAdmin(tx, email, nameFromEmail(email));
+    if (!isAdmin) await log(tx, { name: 'Setup code' }, { action: 'admin.bootstrap', summary: `Made ${user.name} the first admin`, entity: ['User', user.id] });
+    await log(tx, { id: user.id, name: user.name }, { action: 'auth.signed_in', summary: 'Signed in with the admin setup code', employeeId: user.employeeId, entity: ['User', user.id] });
+    return createSession(tx, user);
+  });
 }
 
 export async function saveAdmin(actor: Actor, raw: { email: string; name: string; canReviewFeedback: boolean; active: boolean }) {

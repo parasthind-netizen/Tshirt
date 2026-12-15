@@ -1,5 +1,5 @@
 'use server';
-import { endSession, redeemAdminLink, registrationHints, requestLoginCode, requestRegistrationCode, verifyCode } from '@/server/auth';
+import { endSession, redeemAdminLink, registrationHints, requestLoginCode, requestRegistrationCode, signInWithSetupCode, verifyCode } from '@/server/auth';
 import { clearSessionCookie, clientIp, run, sessionToken, setSessionCookie, str } from '@/server/session';
 
 export async function sendLoginCode(email: string) {
@@ -20,6 +20,9 @@ export async function verifyOtp(email: string, code: string) {
 }
 export async function openAdminLink(token: string) {
   return run(async () => setSessionCookie(await redeemAdminLink(str(token), await clientIp())));
+}
+export async function setupCodeSignIn(email: string, code: string) {
+  return run(async () => setSessionCookie(await signInWithSetupCode(str(email), str(code), await clientIp())));
 }
 export async function signOut() {
   return run(async () => {

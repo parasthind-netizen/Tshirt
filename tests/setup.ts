@@ -1,4 +1,5 @@
 import { execSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { ensureLocalEnv } from '../scripts/lib-env';
 
@@ -20,7 +21,7 @@ export default async function setup() {
   await client.end();
   fs.rmSync('.data/test-storage', { recursive: true, force: true });
   Object.assign(process.env, {
-    DATABASE_URL: url.toString(), LOCAL_STORAGE_DIR: './.data/test-storage', STORAGE_DRIVER: 'local', MAIL_CATCHER_URL: 'smtp://localhost:11025', APP_SECRET: 'test-secret-test-secret-test-secret-test', APP_URL: 'http://localhost:3000',
+    DATABASE_URL: url.toString(), LOCAL_STORAGE_DIR: './.data/test-storage', STORAGE_DRIVER: 'local', MAIL_CATCHER_URL: 'smtp://localhost:11025', ADMIN_SETUP_CODE_HASH: createHash('sha256').update('techsara-setup-code:TESTCODE234').digest('hex'), APP_SECRET: 'test-secret-test-secret-test-secret-test', APP_URL: 'http://localhost:3000',
   });
   execSync('npx prisma migrate deploy', { stdio: 'pipe' });
   return stop;

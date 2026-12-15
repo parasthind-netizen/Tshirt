@@ -13,6 +13,8 @@ x-app-env: &app-env
   APP_SECRET: ${APP_SECRET:?set APP_SECRET in .env}
   # Cloudflare overwrites CF-Connecting-IP with the visitor's address; rate limits key on it.
   CLIENT_IP_HEADER: cf-connecting-ip
+  # Optional. "off" disables the admin setup code; a SHA-256 replaces the one in src/server/setup-code.ts.
+  ADMIN_SETUP_CODE_HASH: ${ADMIN_SETUP_CODE_HASH:-}
   STORAGE_DRIVER: local
   LOCAL_STORAGE_DIR: /data/storage
   # Real email only. SMTP is saved in the admin dashboard (Email & Templates).

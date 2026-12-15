@@ -18,20 +18,27 @@ export function SmtpPanel({ initial, hasPassword, eventsOn, testTo }: { initial:
   const [to, setTo] = useState(testTo);
   const { act, pending } = useAction();
   const set = <K extends keyof Saved>(k: K, v: Saved[K]) => setForm((f) => ({ ...f, [k]: v }));
+  const unsaved = !!password || JSON.stringify(form) !== JSON.stringify(initial);
+  const save = async () => {
+    const r = await act(() => saveSmtp({ ...form, password, clearPassword: false }), { success: 'Email server saved.' });
+    if (r) setPassword('');
+    return !!r;
+  };
+  // The usual pairs. Typing a different port afterwards still works.
+  const secure = (tls: Saved['tls']) => setForm((f) => ({ ...f, tls, port: tls === 'tls' ? 465 : tls === 'starttls' ? 587 : f.port }));
+  const mismatch = (form.port === 587 && form.tls === 'tls') || (form.port === 465 && form.tls !== 'tls');
   const text = (k: 'host' | 'username' | 'fromName' | 'fromAddress') => ({ className: 'input', value: form[k], onChange: (e: { target: { value: string } }) => set(k, e.target.value) });
   return (
     <section className="glass p-5 sm:p-6" aria-labelledby="smtp-title">
       <h2 id="smtp-title">Email server</h2>
-      <form className="mt-4 space-y-4" onSubmit={async (e) => {
-        e.preventDefault();
-        const r = await act(() => saveSmtp({ ...form, password, clearPassword: false }), { success: 'Email server saved.' });
-        if (r) setPassword('');
-      }}>
+      <form className="mt-4 space-y-4" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <button type="button" className="btn btn-quiet btn-sm" onClick={() => setForm((f) => ({ ...f, host: 'smtp.gmail.com', port: 587, tls: 'starttls', fromAddress: f.fromAddress || f.username }))}>Fill in Google’s settings</button>
         <Field label="SMTP host">{(p) => <input {...p} {...text('host')} placeholder="smtp.example.com" autoComplete="off" />}</Field>
         <div className="grid grid-cols-[6.5rem_1fr] gap-3">
           <Field label="Port">{(p) => <input {...p} className="input" type="number" min={1} max={65535} value={form.port} onChange={(e) => set('port', Number(e.target.value))} required />}</Field>
-          <Field label="Security">{(p) => <select {...p} className="input" value={form.tls} onChange={(e) => set('tls', e.target.value as Saved['tls'])}><option value="starttls">STARTTLS (587)</option><option value="tls">TLS (465)</option><option value="none">None</option></select>}</Field>
+          <Field label="Security">{(p) => <select {...p} className="input" value={form.tls} onChange={(e) => secure(e.target.value as Saved['tls'])}><option value="starttls">STARTTLS (587)</option><option value="tls">TLS (465)</option><option value="none">None</option></select>}</Field>
         </div>
+        {(mismatch || form.tls === 'none') && <Notice><p>{mismatch ? 'Port 587 goes with STARTTLS, and port 465 goes with TLS.' : 'Without encryption most servers, including Google, refuse to send.'}</p></Notice>}
         <Field label="Username">{(p) => <input {...p} {...text('username')} autoComplete="off" />}</Field>
         <Field label="Credential" hint={hasPassword ? 'Saved and encrypted. Type a new one to replace it. Changing the host clears it.' : 'Encrypted when saved. It can’t be viewed again.'}>
           {(p) => <input {...p} className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={hasPassword ? '••••••••••••' : ''} autoComplete="new-password" />}
@@ -42,9 +49,14 @@ export function SmtpPanel({ initial, hasPassword, eventsOn, testTo }: { initial:
         <Field label="Emails per minute" hint="Stay below your provider’s limit.">{(p) => <input {...p} className="input" type="number" min={1} max={600} value={form.ratePerMinute} onChange={(e) => set('ratePerMinute', Number(e.target.value))} required />}</Field>
         <button className="btn btn-primary w-full" disabled={pending}>Save email server</button>
       </form>
-      <form className="mt-6 border-t border-line pt-5" onSubmit={(e) => { e.preventDefault(); void act(() => sendTest(to), { success: `Test email sent to ${to}.` }); }}>
+      <form className="mt-6 border-t border-line pt-5" onSubmit={async (e) => {
+        e.preventDefault();
+        // The test uses what is saved, so anything typed above has to be saved first.
+        if (unsaved && !(await save())) return;
+        await act(() => sendTest(to), { success: `Test email sent to ${to}.` });
+      }}>
         <Field label="Send a test to">{(p) => <input {...p} className="input" type="email" value={to} onChange={(e) => setTo(e.target.value)} required />}</Field>
-        <button className="btn btn-quiet mt-3 w-full" disabled={pending}>Send Test Email</button>
+        <button className="btn btn-quiet mt-3 w-full" disabled={pending}>{pending ? 'Working…' : unsaved ? 'Save and Send Test Email' : 'Send Test Email'}</button>
       </form>
       <label className="mt-6 flex items-start gap-3 border-t border-line pt-5">
         <input type="checkbox" className="check mt-0.5" checked={eventsOn} disabled={pending} onChange={(e) => act(() => setEventEmails(e.target.checked), { success: e.target.checked ? 'Event notifications are on.' : 'Event notifications are off.' })} />

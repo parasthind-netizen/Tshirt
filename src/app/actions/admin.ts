@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import type { OrderStatus } from '@/generated/prisma/client';
 import type { TemplateKey } from '@/lib/email-templates';
+import { cleanCredential } from '@/lib/mail-errors';
 import type { Settings } from '@/lib/settings-schema';
 import { log } from '@/server/activity';
 import { composeMockup } from '@/server/art/mockup';
@@ -210,10 +211,10 @@ export async function saveSmtp(form: SmtpForm) {
     const { password, clearPassword, host, port, tls, username, fromName, fromAddress, ratePerMinute } = form;
     const before = await getSetting('smtp');
     // A saved credential never follows a changed host, so it cannot be sent to a server it was not entered for.
-    const moved = !!before.passwordEnc && before.host !== host.trim() && !password;
+    const moved = !!before.passwordEnc && before.host !== host.trim() && !password.trim();
     await updateSetting(actor, 'smtp', {
       host, port, tls, username, fromName, fromAddress, ratePerMinute,
-      ...(password ? { passwordEnc: encryptSecret(str(password)) } : clearPassword || moved ? { passwordEnc: null } : {}),
+      ...(password.trim() ? { passwordEnc: encryptSecret(cleanCredential(str(password))) } : clearPassword || moved ? { passwordEnc: null } : {}),
     });
     return { credentialCleared: moved };
   });

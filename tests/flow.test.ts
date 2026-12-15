@@ -207,6 +207,20 @@ describe('feedback chain', () => {
   });
 });
 
+describe('mail server mistakes', () => {
+  it('says what to change', async () => {
+    const { explainMailError, cleanCredential } = await import('@/lib/mail-errors');
+    expect(explainMailError('Missing credentials for "PLAIN"')).toMatch(/Enter it under Credential/);
+    expect(explainMailError('20E01985FFFF0000:error:0A00010B:SSL routines:tls_validate_record_header:wrong version number:../deps/openssl')).toMatch(/STARTTLS with port 587/);
+    expect(explainMailError('Mail command failed: 530-5.7.0 Must issue a STARTTLS command first. For more information, go to')).toMatch(/Set Security to STARTTLS/);
+    expect(explainMailError('Invalid login: 535-5.7.8 Username and Password not accepted. For more information')).toMatch(/same account as the username/);
+    expect(explainMailError('Invalid login: 534-5.7.9 Application-specific password required.')).toMatch(/not the normal password/);
+    expect(explainMailError('DNS lookup for smtp.gmial.com timed out', 'EDNS', { host: 'smtp.gmial.com', port: 587 })).toMatch(/smtp\.gmial\.com could not be found/);
+    expect(cleanCredential(' abcd efgh\u00a0ijkl mnop ')).toBe('abcdefghijklmnop');
+    expect(cleanCredential('my pass phrase')).toBe('my pass phrase');
+  });
+});
+
 describe('email queue', () => {
   it('delivers each message once with several workers running', async () => {
     const queued = await db.emailMessage.count({ where: { status: 'QUEUED' } });

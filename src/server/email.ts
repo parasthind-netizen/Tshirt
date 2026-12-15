@@ -1,6 +1,7 @@
 import nodemailer from 'nodemailer';
 import { formatWhen } from '@/lib/dates';
 import { bannersFit, TEMPLATES, isOtp, renderEmail, templateProblems, type TemplateKey, type Vars } from '@/lib/email-templates';
+import { explainMailError } from '@/lib/mail-errors';
 import type { Settings } from '@/lib/settings-schema';
 import { diff, log, SYSTEM, type Actor } from './activity';
 import { decryptSecret } from './crypto';
@@ -72,7 +73,7 @@ function describe(error: unknown, config?: Smtp | null) {
   for (const secret of [config?.password, config?.username]) {
     if (secret) for (const form of [secret, Buffer.from(secret).toString('base64')]) message = message.replaceAll(form, '••••');
   }
-  return message.slice(0, 300);
+  return explainMailError(message, (error as { code?: string } | null)?.code, config ?? undefined);
 }
 
 export async function getTemplate(key: TemplateKey, client: Db = db) {
@@ -221,7 +222,7 @@ export async function sendTestEmail(actor: Actor, to: string) {
   try {
     await transmit(config, { id: `test-${Date.now()}`, to, ...mail });
   } catch (error) {
-    throw new AppError(`The server refused the test: ${describe(error, config)}`);
+    throw new AppError(`Test email not sent. ${describe(error, config)}`);
   }
   await log(db, actor, { action: 'email.test', summary: 'Sent a test email' });
 }

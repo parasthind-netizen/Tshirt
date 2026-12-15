@@ -29,7 +29,7 @@ export function Toaster() {
       {items.map((t) => (
         <div key={t.id} className="rise pointer-events-auto flex max-w-md items-start gap-3 rounded-xl border border-line px-4 py-3 shadow-2xl" style={{ background: 'var(--solid)' }}>
           {t.kind === 'ok' ? <CircleCheck className="mt-0.5 size-5 shrink-0 text-ok" aria-hidden /> : <CircleAlert className="mt-0.5 size-5 shrink-0 text-bad" aria-hidden />}
-          <p className="text-[0.95rem]">{t.text}</p>
+          <p className="min-w-0 text-[0.95rem] [overflow-wrap:anywhere]">{t.text}</p>
           <button type="button" aria-label="Dismiss" className="-mr-1 rounded p-1 text-muted hover:text-ink" onClick={() => setItems((all) => all.filter((i) => i.id !== t.id))}>
             <X className="size-4" aria-hidden />
           </button>

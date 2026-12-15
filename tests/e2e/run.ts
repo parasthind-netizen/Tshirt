@@ -462,6 +462,16 @@ try {
       ok(overflow <= 1, `${path.replace(set.id, '…')} fits on ${kind}${overflow > 1 ? ` (over by ${overflow}px)` : ''}`);
     }
     if (path === '/admin/email') {
+      // Typed but never saved: the test button has to save it first.
+      await a.getByLabel('Username').fill(mail('sender'));
+      await a.getByRole('button', { name: 'Fill in Google’s settings' }).click();
+      await a.getByLabel('Credential').fill('abcd efgh ijkl mnop');
+      await a.getByRole('button', { name: 'Save and Send Test Email' }).click();
+      await a.getByText(/Test email sent to/).waitFor();
+      const [{ value: smtp }] = await q('SELECT value FROM "Setting" WHERE key = \'smtp\'');
+      ok(smtp.host === 'smtp.gmail.com' && smtp.port === 587 && smtp.tls === 'starttls' && smtp.fromAddress === mail('sender') && smtp.passwordEnc && !smtp.passwordEnc.includes('abcd'), 'Send Test Email saves what was typed, with the password encrypted');
+      ok(inbox.some((m) => /^Test email from/.test(m.subject)), 'the test email arrives');
+      await a.getByText(/^Saved and encrypted/).waitFor();
       await a.frameLocator('iframe[title="Email preview"]').getByRole('link', { name: 'Write feedback' }).waitFor();
       ok(true, 'the email preview renders the message');
       await a.waitForTimeout(800);

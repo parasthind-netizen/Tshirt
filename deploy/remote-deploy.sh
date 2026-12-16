@@ -10,7 +10,11 @@ DIR=/opt/event
 cd "$DIR"
 [ -f .env ] || { echo "Missing $DIR/.env" >&2; exit 1; }
 
-compose() { sudo IMAGE="$IMAGE" docker compose --env-file .env -f docker-compose.yml "$@"; }
+# Two copies of the website need a server with 4 GB or more.
+MEMORY=$(awk '/^MemTotal/ {print int($2 / 1024)}' /proc/meminfo)
+WEB_COPIES=$([ "$MEMORY" -ge 3500 ] && echo 2 || echo 1)
+
+compose() { sudo IMAGE="$IMAGE" WEB_COPIES="$WEB_COPIES" docker compose --env-file .env -f docker-compose.yml "$@"; }
 
 if [ -n "${GHCR_TOKEN:-}" ]; then
   echo "$GHCR_TOKEN" | sudo docker login ghcr.io -u "${GHCR_USER:-github}" --password-stdin >/dev/null
@@ -36,8 +40,12 @@ fi
 
 healthy() {
   for _ in $(seq 1 60); do
-    state=$(sudo docker inspect -f '{{.State.Health.Status}}' event-web-1 2>/dev/null || echo starting)
-    [ "$state" = healthy ] && return 0
+    ready=0
+    for i in $(seq 1 "$WEB_COPIES"); do
+      state=$(sudo docker inspect -f '{{.State.Health.Status}}' "event-web-$i" 2>/dev/null || echo starting)
+      [ "$state" = healthy ] && ready=$((ready + 1))
+    done
+    [ "$ready" = "$WEB_COPIES" ] && return 0
     sleep 3
   done
   return 1
@@ -48,6 +56,8 @@ if compose up -d --remove-orphans && healthy; then
   sudo docker image prune -af >/dev/null || true
   compose ps
   echo "Deployed $IMAGE"
+  # GitHub shows this line on the summary page of the run.
+  echo "::notice title=Server::$(nproc) cores, $MEMORY MB memory, $(df -h --output=avail,size "$DIR" | awk 'NR==2 {print $1 " free of " $2}') disk, $WEB_COPIES copies of the website"
   exit 0
 fi
 

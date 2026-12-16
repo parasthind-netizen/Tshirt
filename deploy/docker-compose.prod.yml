@@ -3,7 +3,8 @@
 # The image is built by GitHub Actions and pulled from GHCR; nothing is built on the host.
 # HTTPS is terminated by Cloudflare: cloudflared connects out to Cloudflare and forwards
 # event.techsarasolutions.com -> http://web:3000. No inbound ports are published.
-# Sized for a 1 GB t4g.micro with 2 GB swap. Raise limits on a bigger instance.
+# Sized for a t4g.large (2 cores, 8 GB). The memory limits are ceilings, not reservations. On a server with less
+# than 3.5 GB, remote-deploy.sh starts one copy of the website instead of two.
 name: event
 
 x-app-env: &app-env
@@ -43,7 +44,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-techsara_event}
     volumes:
       - pgdata:/var/lib/postgresql
-    command: ["postgres", "-c", "max_connections=40", "-c", "shared_buffers=64MB", "-c", "work_mem=4MB", "-c", "timezone=UTC"]
+    command: ["postgres", "-c", "max_connections=60", "-c", "shared_buffers=256MB", "-c", "work_mem=8MB", "-c", "timezone=UTC"]
     shm_size: 128mb
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
@@ -53,7 +54,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 256m
+          memory: 1g
     logging: *logging
 
   migrate:
@@ -71,7 +72,7 @@ services:
     restart: unless-stopped
     environment:
       <<: *app-env
-      NODE_OPTIONS: --max-old-space-size=320
+      NODE_OPTIONS: --max-old-space-size=1024
     volumes:
       - storage:/data/storage
     depends_on:
@@ -87,18 +88,22 @@ services:
       start_period: 40s
     stop_grace_period: 20s
     deploy:
+      # One copy uses one core. cloudflared finds both under the name "web" and spreads visitors over them.
+      replicas: ${WEB_COPIES:-2}
       resources:
         limits:
-          memory: 512m
+          memory: 1536m
     logging: *logging
 
   worker:
     image: ${IMAGE:?set IMAGE}
     restart: unless-stopped
     command: ["node", "node_modules/tsx/dist/cli.mjs", "worker/index.ts"]
+    # When the processor is busy, people on the website go first.
+    cpu_shares: 256
     environment:
       <<: *app-env
-      NODE_OPTIONS: --max-old-space-size=320
+      NODE_OPTIONS: --max-old-space-size=1024
     volumes:
       - storage:/data/storage
     depends_on:
@@ -111,7 +116,7 @@ services:
       resources:
         limits:
           # Recording the doll's voice briefly takes 350 MB on top of the worker's own.
-          memory: 768m
+          memory: 2g
     logging: *logging
 
   cloudflared:
@@ -125,7 +130,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 128m
+          memory: 256m
     logging: *logging
 
 volumes:

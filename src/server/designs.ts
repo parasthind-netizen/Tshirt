@@ -6,6 +6,7 @@ import type { Answer } from './chains';
 import { asJson, db, type Tx } from './db';
 import { firstName, queueEmail } from './email';
 import { AppError } from './errors';
+import { drawFirstLook } from './pictures';
 import { getSetting } from './settings';
 import { saveAsset } from './storage';
 
@@ -224,6 +225,8 @@ export async function releaseAutomatically() {
   for (const set of waiting) {
     if (set.designs.length !== 3 || set.designs.some((d) => !d.currentRevision || hasErrors(d.currentRevision.issues))) continue;
     try {
+      // Ready to look at before anybody is told. If that fails, the website draws them when they are opened.
+      await drawFirstLook(set.id).catch((error) => console.error(`[worker] pictures for set ${set.id} failed`, error));
       if (set.status === 'DRAFT') await approveSet(SYSTEM, set.id, set.designs.map((d) => d.currentRevision!.id));
       released += await releaseSets(SYSTEM, [set.id]);
     } catch (error) {

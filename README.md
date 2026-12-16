@@ -48,13 +48,13 @@ The browser test saves screenshots in `tests/e2e/output`. All tests use their ow
 
 ## Deploy
 
-Production runs at **https://event.techsarasolutions.com** on an AWS EC2 t4g.micro (Amazon Linux 2023, arm64) with Docker Compose. HTTPS is handled by a Cloudflare Tunnel, so the server opens no inbound ports.
+Production runs at **https://event.techsarasolutions.com** on an AWS EC2 t4g.large (Amazon Linux 2023, arm64) with Docker Compose. HTTPS is handled by a Cloudflare Tunnel, so the server opens no inbound ports.
 
 | Service | What |
 |---|---|
 | `db` | PostgreSQL 18, data in the `event_pgdata` volume |
 | `migrate` | Runs `prisma migrate deploy`, then exits |
-| `web` | `next start` on port 3000 (inside the Docker network only) |
+| `web` | `next start` on port 3000 (inside the Docker network only). Two copies, one per core; a server with less than 3.5 GB of memory gets one |
 | `worker` | Background jobs. **Must be running** or reminders, email, designs and exports stop |
 | `cloudflared` | Tunnel `event`; Cloudflare forwards `event.techsarasolutions.com` to `http://web:3000` |
 
@@ -62,7 +62,7 @@ Uploads (logos, music, artwork, ZIPs) are stored in the `event_storage` volume.
 
 ### CI/CD
 
-[.github/workflows/ci-cd.yml](.github/workflows/ci-cd.yml) runs on every push and PR: typecheck, tests, build. On `main` it also builds an arm64 image, pushes it to `ghcr.io/parasthind-netizen/tshirt`, then deploys it over SSH with [deploy/remote-deploy.sh](deploy/remote-deploy.sh). The deploy backs up the database (keeping the last 10 backups in `/opt/event/backups`), migrates, starts the new release and waits for `/api/health`. If the new release is not healthy, it rolls back to the previous image.
+[.github/workflows/ci-cd.yml](.github/workflows/ci-cd.yml) runs on every push and PR: typecheck, tests, build. On `main` it also builds an arm64 image, pushes it to `ghcr.io/parasthind-netizen/tshirt`, then deploys it over SSH with [deploy/remote-deploy.sh](deploy/remote-deploy.sh). The deploy backs up the database (keeping the last 10 backups in `/opt/event/backups`), migrates, starts the new release and waits for `/api/health`. If the new release is not healthy, it rolls back to the previous image. The run’s summary page shows the server’s cores, memory and free disk.
 
 Repository secrets (Settings → Secrets and variables → Actions):
 
@@ -119,6 +119,7 @@ Set print size and logos before approving designs. Approved artwork is frozen, s
 - **One 3D shirt.** The employee pages share a single 3D scene. Pages mark where the shirt should be and it moves there. Slow computers get a lower resolution, then a still shirt. People who ask for less motion get a still shirt, and devices without 3D get pictures.
 - **Email pictures.** The logo from Branding & Music and the shirt pictures travel inside each email, so they show even when the site is private. With event colours other than the standard navy and ice blue, emails use a plain header instead of the stock banner.
 - **Frozen artwork.** Each design revision stores its own outlined vector sheets. Cards, the confirmation, the 3D texture and vendor files are all made from those same files.
+- **Design pictures.** The worker draws the pictures of each person’s three designs before it releases them, then the same designs in every other colour on offer. The website only draws one that is missing, three at a time, so a whole company can open their designs together.
 - **Automatic release.** With “Send designs to employees automatically” on (the default), a finished team gets its designs and an email within seconds, and nobody checks the words first. Sets with a print problem wait under Designs. Turn it off to approve and release by hand.
 - **Starting someone over.** Re-enroll removes a person’s account, designs and order, and they register again. Delete also takes them off the roster. A running chain they are in is cancelled for the team. Teammates keep designs made from words that person wrote, so those words stay until nobody’s shirt depends on them. A chain that everybody has left is removed completely.
 - **The doll's entrance.** Every time the employee site is opened or reloaded, people see her house with the door shut until the page, the 3D shirt and her voice have loaded. She comes out, runs to the middle, speaks, then runs to the left while the page comes into focus. Muting the music does not mute her. Browsers allow sound only after a tap, so after a reload people knock on the door first, unless their browser allows sound for this site (in Chrome: the icon left of the address, Site settings, Sound, Allow). If her voice cannot be played, her words are shown instead, and people who asked their device for less motion skip the run.

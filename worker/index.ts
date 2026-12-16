@@ -4,6 +4,7 @@ import { generatePendingDesigns, releaseAutomatically } from '@/server/designs';
 import { deliverQueuedEmail } from '@/server/email';
 import { buildNextExport, requeueExports } from '@/server/exports';
 import { remindSelections } from '@/server/orders';
+import { drawAhead } from '@/server/pictures';
 import { inviteEmployees } from '@/server/roster';
 import { recordGreetings, stopRecording } from '@/server/voice-recorder';
 
@@ -42,7 +43,7 @@ const stop = () => {
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
 
-console.log('[worker] running: schedules, reminders, email, design drafts, vendor exports, voice');
+console.log('[worker] running: schedules, reminders, email, design drafts and pictures, vendor exports, voice');
 await requeueExports();
 await Promise.all([
   every(5, 'scheduled chains', publishDueChains),
@@ -53,6 +54,7 @@ await Promise.all([
     await generatePendingDesigns();
     await releaseAutomatically();
   }),
+  every(5, 'design pictures', () => drawAhead()),
   every(3, 'email', deliverQueuedEmail),
   every(3, 'vendor exports', buildNextExport),
   every(5, 'voice recordings', () => recordGreetings()),

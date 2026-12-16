@@ -1,9 +1,8 @@
 import { HEX } from '@/lib/colour';
 import { findViewableRevision } from '@/server/access';
-import { cached, composeMockup } from '@/server/art/mockup';
+import { picture, shirtPicture } from '@/server/art/mockup';
 import { db } from '@/server/db';
 import { notFound, privateFile, withUser } from '@/server/http';
-import { readAsset } from '@/server/storage';
 
 /** A shirt photo-style mockup in one of the configured colours, made from the frozen print sheet. */
 export async function GET(request: Request, { params }: { params: Promise<{ revisionId: string; side: string }> }) {
@@ -18,10 +17,6 @@ export async function GET(request: Request, { params }: { params: Promise<{ revi
     if (!colour) return notFound();
     const dark = colour.tone === 'DARK';
     const id = side === 'front' ? (dark ? revision.frontDarkId : revision.frontLightId) : dark ? revision.backDarkId : revision.backLightId;
-    const { asset, body } = await readAsset(id);
-    return privateFile(
-      await cached(`mockup/${asset.sha256}-${side}-${hex.slice(1)}.webp`, 'image/webp', async () => (await composeMockup(body, side, hex)).webp({ quality: 90 }).toBuffer()),
-      'image/webp',
-    );
+    return privateFile(await picture(shirtPicture(await db.asset.findUniqueOrThrow({ where: { id } }), side, hex)), 'image/webp');
   });
 }

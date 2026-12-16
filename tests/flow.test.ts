@@ -11,7 +11,7 @@ import * as exportsService from '@/server/exports';
 import * as orders from '@/server/orders';
 import * as roster from '@/server/roster';
 import { getSetting, updateSetting } from '@/server/settings';
-import { readAsset } from '@/server/storage';
+import { readAsset, store } from '@/server/storage';
 
 const admin = { name: 'Test Admin', id: null as string | null };
 const mail = (name: string) => `demo.${name}@techsarasolutions.com`;
@@ -639,6 +639,53 @@ describe('one broken record', () => {
     expect(await db.designSet.count({ where: { employeeId: { in: broken.people } } })).toBe(1);
     expect((await db.chain.findUniqueOrThrow({ where: { id: broken.chain } })).designsGeneratedAt).toBeNull();
     expect((await db.chain.findUniqueOrThrow({ where: { id: fine.chain } })).designsGeneratedAt).not.toBeNull();
+  });
+});
+
+describe('pictures of the designs', () => {
+  it('are drawn before the designs are released, and in every colour soon after', async () => {
+    const { drawAhead } = await import('@/server/pictures');
+    const { sheetPicture, shirtPicture } = await import('@/server/art/mockup');
+    const set = await db.designSet.findFirstOrThrow({ where: { status: 'DRAFT' } });
+    await updateSetting(admin, 'shirtChoice', { colourOpen: true });
+    await updateSetting(admin, 'release', { auto: true });
+    await designs.releaseAutomatically();
+    expect((await db.designSet.findUniqueOrThrow({ where: { id: set.id } })).status).toBe('RELEASED');
+    const { colours } = await orders.shirtChoices();
+    const first = colours.list.find((c) => c.id === colours.defaultId) ?? colours.list[0];
+    const made = await db.design.findMany({ where: { setId: set.id }, orderBy: { slot: 'asc' }, include: { approvedRevision: { include: { frontDark: true, frontLight: true, backDark: true, backLight: true } } } });
+    const ready = async (hex: string, tone: string) => (await Promise.all(made.flatMap(({ approvedRevision: r }) => {
+      const [front, back] = tone === 'DARK' ? [r!.frontDark, r!.backDark] : [r!.frontLight, r!.backLight];
+      return [shirtPicture(front, 'front', hex), shirtPicture(back, 'back', hex)].map(({ key }) => store().exists(key));
+    }))).every(Boolean);
+    expect(await ready(first.hex, first.tone)).toBe(true);
+    expect(await store().exists(sheetPicture(made[0].approvedRevision!.backDark).key)).toBe(true);
+    const other = colours.list.find((c) => c.tone !== first.tone)!;
+    expect(await ready(other.hex, other.tone)).toBe(false);
+    while (await drawAhead(60));
+    for (const c of colours.list) expect(await ready(c.hex, c.tone)).toBe(true);
+  });
+  it('are drawn once when many people ask together, a few at a time', async () => {
+    const { picture } = await import('@/server/art/mockup');
+    let [drawing, most, total] = [0, 0, 0];
+    const ask = (n: number) => picture({
+      key: `cache/test/${n}.txt`, mime: 'text/plain',
+      draw: async () => {
+        most = Math.max(most, ++drawing);
+        total++;
+        await new Promise((r) => setTimeout(r, 20));
+        drawing--;
+        if (n === 3) throw new Error('cannot be drawn');
+        return Buffer.from(`${n}`);
+      },
+    });
+    const got = await Promise.allSettled(Array.from({ length: 60 }, (_, i) => ask(i % 12)));
+    expect({ most, total }).toEqual({ most: 3, total: 12 });
+    got.forEach((g, i) => (i % 12 === 3 ? expect(g.status).toBe('rejected') : expect(g).toMatchObject({ value: Buffer.from(`${i % 12}`) })));
+    // The one that failed is tried again, and nobody is left waiting in line.
+    await expect(ask(3)).rejects.toThrow(/cannot be drawn/);
+    await ask(5);
+    expect(total).toBe(13);
   });
 });
 

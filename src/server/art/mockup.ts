@@ -3,7 +3,7 @@ import sharp from 'sharp';
 import { rgb } from '@/lib/colour';
 import { BACK_TOP, FRONT_TOP, PLATE } from '@/lib/garment';
 import { store } from '../storage';
-import { raster, sheetSize } from './render';
+import { raster, rasterise, sheetSize } from './render';
 
 type Side = 'front' | 'back';
 const toLinear = Float32Array.from({ length: 256 }, (_, i) => {
@@ -60,11 +60,52 @@ export async function composeMockup(svg: Buffer, side: Side, colourHex: string, 
   return sharp(out, { raw: { width, height, channels: 4 } });
 }
 
-/** Derived images are pure functions of immutable inputs, so they can be cached for good. */
-export async function cached(key: string, mime: string, make: () => Promise<Buffer>) {
-  const full = `cache/v3/${key}`;
-  if (await store().exists(full)) return store().get(full);
-  const body = await make();
-  await store().put(full, body, mime);
-  return body;
+/** Drawing one picture takes about 25 MB and most of a processor, so a crowd waits in line instead of exhausting the server. */
+const AT_ONCE = 3;
+let busy = 0;
+const line: (() => void)[] = [];
+async function inTurn<T>(work: () => Promise<T>) {
+  if (busy >= AT_ONCE) await new Promise<void>((go) => line.push(go));
+  else busy++;
+  try {
+    return await work();
+  } finally {
+    const next = line.shift();
+    if (next) next();
+    else busy--;
+  }
+}
+
+type Sheet = { key: string; sha256: string };
+type Picture = { key: string; mime: string; draw: () => Promise<Buffer> };
+const underway = new Map<string, Promise<Buffer>>();
+
+/** The shirt in one colour, lit like a studio photo. */
+export const shirtPicture = (sheet: Sheet, side: Side, hex: string): Picture => ({
+  key: `cache/v3/mockup/${sheet.sha256}-${side}-${hex.toLowerCase().slice(1)}.webp`, mime: 'image/webp',
+  draw: async () => (await composeMockup(await store().get(sheet.key), side, hex)).webp({ quality: 90, effort: 2 }).toBuffer(),
+});
+/** The print sheet alone, transparent, for the 3D shirt. */
+export const sheetPicture = (sheet: Sheet): Picture => ({
+  key: `cache/v3/art/${sheet.sha256}-1536.png`, mime: 'image/png', draw: async () => rasterise(await store().get(sheet.key), 1536),
+});
+
+/** Pictures are pure functions of immutable inputs, so each is drawn once and kept for good. */
+export async function picture({ key, mime, draw }: Picture) {
+  if (await store().exists(key)) return store().get(key);
+  let job = underway.get(key);
+  if (!job) {
+    job = inTurn(async () => {
+      const body = await draw();
+      await store().put(key, body, mime);
+      return body;
+    }).finally(() => underway.delete(key));
+    underway.set(key, job);
+  }
+  return job;
+}
+
+/** Makes sure a picture exists without reading it. */
+export async function drawn(wanted: Picture) {
+  if (!(await store().exists(wanted.key))) await picture(wanted);
 }

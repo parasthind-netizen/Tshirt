@@ -3,7 +3,7 @@ import sharp from 'sharp';
 import { rgb } from '@/lib/colour';
 import { BACK_TOP, FRONT_TOP, PLATE } from '@/lib/garment';
 import { store } from '../storage';
-import { rasterise, sheetSize } from './render';
+import { raster, sheetSize } from './render';
 
 type Side = 'front' | 'back';
 const toLinear = Float32Array.from({ length: 256 }, (_, i) => {
@@ -35,7 +35,7 @@ export async function composeMockup(svg: Buffer, side: Side, colourHex: string, 
   const top = Math.round((PLATE.topIn - (side === 'front' ? FRONT_TOP : BACK_TOP)) * ppi);
   const [white, black, art] = await Promise.all([
     plate(side, 'white', scale), plate(side, 'black', scale),
-    rasterise(svg, artW, artH).then((png) => sharp(png).ensureAlpha().raw().toBuffer()),
+    raster(svg, artW, artH).ensureAlpha().raw().toBuffer(),
   ]);
   const base = rgb(colourHex).map((c) => toLinear[c]);
   const out = Buffer.alloc(width * height * 4);

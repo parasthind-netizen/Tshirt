@@ -62,6 +62,9 @@ async function record(lines: Line[]) {
 /** Records whatever is missing, a few lines at a time, and drops recordings nobody needs any more. */
 export async function recordGreetings(batch = 2) {
   if (Date.now() < pausedUntil) return 0;
+  // Print files and designs need the same memory, and somebody is waiting for those.
+  const [files, designs] = await Promise.all([db.exportBatch.count({ where: { status: { in: ['QUEUED', 'BUILDING'] } } }), db.chain.count({ where: { status: 'COMPLETE', designsGeneratedAt: null, completedAt: { gt: new Date(Date.now() - 30 * 60_000) } } })]);
+  if (files || designs) return 0;
   const needed = await neededLines();
   const have = new Set((await db.asset.findMany({ where: { kind: 'VOICE' }, select: { key: true } })).map((a) => a.key));
   const missing: Line[] = [];

@@ -47,14 +47,22 @@ export async function generateDesigns(chainId: string) {
   const feedback = (await db.feedback.findMany({ where: { current: true, turn: { chainId, status: 'SUBMITTED' } }, include: { recipient: true } }))
     // Someone who started over, or left, gets nothing from an old chain.
     .filter((f) => !f.recipient.deletedAt && chain.publishedAt && f.recipient.enrolledAt <= chain.publishedAt);
+  const problems: unknown[] = [];
   for (const entry of feedback) {
+    // One person's trouble must not keep the designs from their teammates.
+    await designsFor(entry).catch((error) => problems.push(error));
+  }
+  if (problems.length) throw problems[0];
+  await db.chain.update({ where: { id: chainId }, data: { designsGeneratedAt: new Date() } });
+
+  async function designsFor(entry: (typeof feedback)[number]) {
     const existing = await db.designSet.findUnique({ where: { employeeId: entry.recipientId } });
-    if (existing?.feedbackId === entry.id) continue;
+    if (existing?.feedbackId === entry.id) return;
     if (existing && existing.status !== 'DRAFT') {
       // Approved or released art stays as it is; an admin decides whether the new words should replace it.
       await db.designSet.update({ where: { id: existing.id }, data: { feedbackChanged: true } });
       await log(db, SYSTEM, { action: 'design.feedback_changed', summary: 'New feedback arrived after the designs were approved', employeeId: entry.recipientId, entity: ['DesignSet', existing.id] });
-      continue;
+      return;
     }
     const frozen = await Promise.all((await draftSpecs(entry.answers as Answer[], entry.recipient.fullName, chain.team.name)).map(freeze));
     await db.$transaction(async (tx) => {
@@ -69,11 +77,21 @@ export async function generateDesigns(chainId: string) {
       await log(tx, SYSTEM, { action: 'design.created', summary: 'Created three design drafts from the feedback they received', employeeId: entry.recipientId, entity: ['DesignSet', set.id] });
     });
   }
-  await db.chain.update({ where: { id: chainId }, data: { designsGeneratedAt: new Date() } });
 }
 
+const retryAt = new Map<string, number>();
 export async function generatePendingDesigns() {
-  for (const chain of await db.chain.findMany({ where: { status: 'COMPLETE', designsGeneratedAt: null }, select: { id: true } })) await generateDesigns(chain.id);
+  for (const { id } of await db.chain.findMany({ where: { status: 'COMPLETE', designsGeneratedAt: null }, select: { id: true } })) {
+    if ((retryAt.get(id) ?? 0) > Date.now()) continue;
+    try {
+      await generateDesigns(id);
+      retryAt.delete(id);
+    } catch (error) {
+      // The other teams go on. This one is tried again in a minute.
+      console.error(`[worker] designs for chain ${id} failed`, error);
+      retryAt.set(id, Date.now() + 60_000);
+    }
+  }
 }
 
 /** Replace drafts with fresh ones from the latest feedback, on request, after feedback changed. */
@@ -209,8 +227,8 @@ export async function releaseAutomatically() {
       if (set.status === 'DRAFT') await approveSet(SYSTEM, set.id, set.designs.map((d) => d.currentRevision!.id));
       released += await releaseSets(SYSTEM, [set.id]);
     } catch (error) {
-      // Someone is editing it right now. The next round picks it up.
-      ignoreAppError(error);
+      // Usually someone is editing it right now. Either way the next round picks it up, and the others go on.
+      if (!(error instanceof AppError)) console.error(`[worker] release of set ${set.id} failed`, error);
     }
   }
   return released;

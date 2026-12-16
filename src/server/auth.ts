@@ -29,7 +29,8 @@ export async function rateLimit(key: string, max: number, windowMinutes: number,
 }
 
 // Everyone in the office shares one public address, so IP limits are generous and per-email limits do the real work.
-const limitByIp = (ip: string) => rateLimit(`ip:${ip}`, 400, 10);
+/** A whole office shares one address, and registering takes three or four requests. Guessing is stopped by the limits per code and per email. */
+const limitByIp = (ip: string) => rateLimit(`ip:${ip}`, 2000, 10);
 
 async function issueOtp(email: string, purpose: 'REGISTRATION' | 'LOGIN', name: string, payload?: unknown) {
   const code = randomOtp();

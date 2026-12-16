@@ -278,7 +278,11 @@ export async function publishDueChains() {
     try {
       await publishChain(SYSTEM, chain.id);
     } catch (error) {
-      if (!(error instanceof AppError)) throw error;
+      if (!(error instanceof AppError)) {
+        // Not the schedule's fault: it stays due, and the other teams go on.
+        console.error(`[worker] scheduled chain ${chain.id} failed`, error);
+        continue;
+      }
       const reset = await db.chain.updateMany({ where: { id: chain.id, status: 'SCHEDULED' }, data: { status: 'DRAFT', scheduledAt: null } });
       if (reset.count) await log(db, SYSTEM, { action: 'chain.schedule_failed', summary: `Could not publish the ${chain.team.name} chain on schedule: ${error.message}`, entity: ['Chain', chain.id] });
     }

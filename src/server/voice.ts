@@ -57,7 +57,10 @@ export async function neededLines() {
   if (!event.greetingAloud) return needed;
   for (const line of spokenLines(event, null)) needed.set(line.key, line);
   const people = await db.employee.findMany({ where: { active: true, deletedAt: null }, select: { fullName: true }, orderBy: { createdAt: 'desc' } });
-  for (const { fullName } of people) for (const line of spokenLines(event, fullName)) needed.set(line.key, line);
+  // Someone may register under another name than the roster has. Their code email takes a moment, which is enough to record it.
+  const registering = await db.otpCode.findMany({ where: { purpose: 'REGISTRATION', consumedAt: null, expiresAt: { gt: new Date() } }, select: { payload: true }, orderBy: { createdAt: 'desc' }, take: 50 });
+  const typed = registering.flatMap(({ payload }) => (payload && typeof payload === 'object' && 'fullName' in payload && typeof payload.fullName === 'string' ? [payload.fullName] : []));
+  for (const name of [...typed, ...people.map((p) => p.fullName)]) for (const line of spokenLines(event, name)) needed.set(line.key, line);
   return needed;
 }
 

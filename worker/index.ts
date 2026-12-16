@@ -2,7 +2,7 @@ import { publishDueChains, remindOpenTurns } from '@/server/chains';
 import { db } from '@/server/db';
 import { generatePendingDesigns, releaseAutomatically } from '@/server/designs';
 import { deliverQueuedEmail } from '@/server/email';
-import { buildNextExport } from '@/server/exports';
+import { buildNextExport, requeueExports } from '@/server/exports';
 import { remindSelections } from '@/server/orders';
 import { inviteEmployees } from '@/server/roster';
 import { recordGreetings, stopRecording } from '@/server/voice-recorder';
@@ -43,6 +43,7 @@ process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
 
 console.log('[worker] running: schedules, reminders, email, design drafts, vendor exports, voice');
+await requeueExports();
 await Promise.all([
   every(5, 'scheduled chains', publishDueChains),
   every(15, 'turn reminders', () => remindOpenTurns()),

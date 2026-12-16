@@ -6,7 +6,7 @@ import { strToU8, Zip, ZipPassThrough } from 'fflate';
 import type { Settings } from '@/lib/settings-schema';
 import { log, SYSTEM, type Actor } from './activity';
 import { composeMockup } from './art/mockup';
-import { rasterise } from './art/render';
+import { raster } from './art/render';
 import { asJson, db } from './db';
 import { AppError } from './errors';
 import { toCsv } from './roster';
@@ -53,9 +53,18 @@ export async function requestExport(actor: Actor, orderIds?: string[]) {
   });
 }
 
+const TRY_AGAIN = 'The files could not be created. Check the worker log, then export again.';
+const INTERRUPTED = 'Interrupted by a restart. Building it again.';
+/**
+ * For the start of the worker, which is the only one that builds. What it was building when it stopped is built again, but only
+ * once: if building is what stopped it, it must not keep the worker from its other duties.
+ */
+export async function requeueExports() {
+  await db.exportBatch.updateMany({ where: { status: 'BUILDING', error: INTERRUPTED }, data: { status: 'FAILED', error: TRY_AGAIN } });
+  await db.exportBatch.updateMany({ where: { status: 'BUILDING' }, data: { status: 'QUEUED', error: INTERRUPTED } });
+}
+
 export async function buildNextExport() {
-  // A batch left building by a stopped worker goes back in the queue.
-  await db.exportBatch.updateMany({ where: { status: 'BUILDING', startedAt: { lt: new Date(Date.now() - 30 * 60_000) } }, data: { status: 'QUEUED' } });
   const next = await db.exportBatch.findFirst({ where: { status: 'QUEUED' }, orderBy: { number: 'asc' } });
   if (!next) return false;
   const claimed = await db.exportBatch.updateMany({ where: { id: next.id, status: 'QUEUED' }, data: { status: 'BUILDING', startedAt: new Date() } });
@@ -64,7 +73,7 @@ export async function buildNextExport() {
     await build(next.id);
   } catch (error) {
     console.error('Export failed', error);
-    await db.exportBatch.update({ where: { id: next.id }, data: { status: 'FAILED', error: 'The files could not be created. Check the worker log, then export again.' } });
+    await db.exportBatch.update({ where: { id: next.id }, data: { status: 'FAILED', error: TRY_AGAIN } });
     await log(db, SYSTEM, { action: 'export.failed', summary: `Vendor export ${next.number} failed`, entity: ['ExportBatch', next.id] });
   }
   return true;
@@ -101,10 +110,7 @@ async function build(batchId: string) {
       const front = (await readAsset(dark ? art.frontDarkId : art.frontLightId)).body;
       const back = (await readAsset(dark ? art.backDarkId : art.backLightId)).body;
       const files = { front: `print/${ref}_front.png`, back: `print/${ref}_back.png`, frontMock: `mockups/${ref}_front.jpg`, backMock: `mockups/${ref}_back.jpg` };
-      const toPrint = async (svg: Buffer, w: number, h: number) => {
-        const { default: sharp } = await import('sharp');
-        return sharp(await rasterise(svg, Math.round(w * print.dpi), Math.round(h * print.dpi))).withMetadata({ density: print.dpi }).png().toBuffer();
-      };
+      const toPrint = (svg: Buffer, w: number, h: number) => raster(svg, Math.round(w * print.dpi), Math.round(h * print.dpi)).withMetadata({ density: print.dpi }).png({ compressionLevel: 4 }).toBuffer();
       const frontPng = await toPrint(front, print.frontWidthIn, print.frontHeightIn);
       const backPng = await toPrint(back, print.backWidthIn, print.backHeightIn);
       await add(files.front, frontPng);

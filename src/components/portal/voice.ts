@@ -4,20 +4,33 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 /** Loudness readings per second of speech. */
 const READINGS = 30;
 const RATE = 24000;
-/** A moment of silence as a sound file. */
-const SILENCE = 'data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==';
 
 let player: HTMLAudioElement | undefined;
 const sound = () => (player ??= new Audio());
 
+/** A tenth of a second of silence as a sound file. */
+let silence = '';
+function quiet() {
+  if (silence) return silence;
+  const file = new DataView(new ArrayBuffer(44 + 1600));
+  const text = (at: number, value: string) => [...value].forEach((c, i) => file.setUint8(at + i, c.charCodeAt(0)));
+  text(0, 'RIFF'); file.setUint32(4, 36 + 1600, true); text(8, 'WAVEfmt '); file.setUint32(16, 16, true); file.setUint16(20, 1, true); file.setUint16(22, 1, true);
+  file.setUint32(24, 8000, true); file.setUint32(28, 16000, true); file.setUint16(32, 2, true); file.setUint16(34, 16, true); text(36, 'data'); file.setUint32(40, 1600, true);
+  return (silence = URL.createObjectURL(new Blob([file.buffer], { type: 'audio/wav' })));
+}
+
 /**
- * Call this from the click that signs someone in. iPhones let a page play sound later, without another tap,
- * only through a player that a tap has already started.
+ * Plays a moment of silence. Browsers keep a page quiet until a tap, except where someone has allowed the site, and trying
+ * is the only sure way to know. Called from a tap it also unlocks the player: iPhones let it play later only after that.
  */
-export function unlockVoice() {
+export async function allowSound() {
   const el = sound();
-  el.src = SILENCE;
-  el.play().catch(() => {});
+  const before = el.src;
+  el.src = quiet();
+  const allowed = await el.play().then(() => true, () => false);
+  el.pause();
+  if (before) el.src = before;
+  return allowed;
 }
 
 /** Plays the doll's recorded greeting and moves her mouth with it. Put `face` on the doll. */
@@ -33,8 +46,10 @@ export function useVoice(src: string | null) {
     const el = sound();
     let url = '';
     let gone = false;
-    el.onplaying = () => setSpeaking(true);
+    // The moment of silence used to ask for permission is not speech.
+    el.onplaying = () => el.src === url && setSpeaking(true);
     el.onpause = el.onended = el.onerror = () => {
+      if (el.src !== url) return;
       setSpeaking(false);
       finished.current?.();
     };
@@ -74,7 +89,7 @@ export function useVoice(src: string | null) {
   /** Resolves when she has finished or was stopped: true if she was heard, false if the browser refused or there is nothing to play. */
   const speak = useCallback(async () => {
     const el = sound();
-    if (!el.src.startsWith('blob:')) return false;
+    if (!el.src || el.src === silence) return false;
     finished.current?.();
     const end = new Promise<true>((resolve) => (finished.current = () => resolve(true)));
     el.currentTime = 0;

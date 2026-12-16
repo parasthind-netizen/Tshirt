@@ -618,3 +618,39 @@ describe('the doll’s voice', () => {
     await fs.rm(dir, { recursive: true });
   });
 });
+
+describe('one broken record', () => {
+  it('keeps no one else from getting designs', async () => {
+    const finished = async (name: string, answers: object[]) => {
+      const team = await db.team.create({ data: { name, nameKey: name.toLowerCase(), department: { connectOrCreate: { where: { nameKey: 'repairs' }, create: { name: 'Repairs', nameKey: 'repairs' } } } } });
+      const [a, b] = await Promise.all(['one', 'two'].map((n) => db.employee.create({ data: { fullName: `${name} ${n}`, email: `${name}.${n}@techsarasolutions.com`.toLowerCase().replace(' ', ''), teamId: team.id, enrolledAt: new Date(Date.now() - 60_000) } })));
+      const chain = await db.chain.create({ data: { teamId: team.id, status: 'COMPLETE', memberOrder: [a.id, b.id], turnDurationMinutes: 60, publishedAt: new Date(), completedAt: new Date() } });
+      for (const [i, [author, recipient]] of [[a, b], [b, a]].entries()) {
+        const turn = await db.chainTurn.create({ data: { chainId: chain.id, position: i, authorId: author.id, recipientId: recipient.id, status: 'SUBMITTED' } });
+        await db.feedback.create({ data: { turnId: turn.id, authorId: author.id, recipientId: recipient.id, answers: answers[i] } });
+      }
+      return { chain: chain.id, people: [a.id, b.id] };
+    };
+    const good = [{ id: 'line', prompt: 'Line', role: 'headline', value: 'Always there' }];
+    const broken = await finished('Broken', [{ not: 'a list' }, good]);
+    const fine = await finished('Fine', [good, good]);
+    await designs.generatePendingDesigns();
+    expect(await db.designSet.count({ where: { employeeId: { in: fine.people } } })).toBe(2);
+    expect(await db.designSet.count({ where: { employeeId: { in: broken.people } } })).toBe(1);
+    expect((await db.chain.findUniqueOrThrow({ where: { id: broken.chain } })).designsGeneratedAt).toBeNull();
+    expect((await db.chain.findUniqueOrThrow({ where: { id: fine.chain } })).designsGeneratedAt).not.toBeNull();
+  });
+});
+
+describe('a worker that stops halfway', () => {
+  it('builds an interrupted vendor file once more, and then asks for help', async () => {
+    const batch = await db.exportBatch.create({ data: { status: 'BUILDING', startedAt: new Date(), printSpec: {}, createdByName: 'Test Admin' } });
+    const state = async () => (await db.exportBatch.findUniqueOrThrow({ where: { id: batch.id } })).status;
+    await exportsService.requeueExports();
+    expect(await state()).toBe('QUEUED');
+    await db.exportBatch.update({ where: { id: batch.id }, data: { status: 'BUILDING' } });
+    await exportsService.requeueExports();
+    expect(await state()).toBe('FAILED');
+    await db.exportBatch.delete({ where: { id: batch.id } });
+  });
+});

@@ -2,7 +2,7 @@
 import { useRouter } from 'next/navigation';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { verifyOtp } from '@/app/actions/auth';
-import { unlockVoice } from './portal/voice';
+import { allowSound } from './portal/voice';
 import { Field } from './ui/bits';
 import { useAction } from './ui/use-action';
 
@@ -19,7 +19,7 @@ export function OtpStep({ email, note, resend, onBack }: { email: string; note: 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     // This tap is what later lets the doll greet them aloud.
-    unlockVoice();
+    void allowSound();
     const result = await act(() => verifyOtp(email, code), { refresh: false });
     if (result) router.replace(result.data.next);
     else setCode('');

@@ -1,5 +1,4 @@
 'use client';
-import { Volume2, VolumeX } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Brand } from '@/components/brand';
 import { ShirtSlot } from '@/components/shirt/stage-host';
@@ -8,15 +7,8 @@ import { firstWord, greetingLines } from '@/lib/greeting';
 import { Doll } from './doll';
 import { House } from './house';
 import { useMusic } from './music';
-import { useVoice } from './voice';
+import { allowSound, useVoice } from './voice';
 
-const seen = () => {
-  try {
-    return sessionStorage.getItem('techsara-entered') === '1';
-  } catch {
-    return false;
-  }
-};
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -28,7 +20,7 @@ type Props = { logo: string | null; nameWithLogo: boolean; company: string; titl
 type Act = 'load' | 'knock' | 'door' | 'run' | 'speak' | 'aside' | 'done';
 
 /**
- * Opening moment, once per visit. The page waits behind it; when it closes, the shirt flies to its place on the page.
+ * Opening moment, every time the site is opened or reloaded. The page waits behind it; when it closes, the shirt flies to its place on the page.
  * Its button is also the interaction browsers need before music may play.
  */
 export function Welcome({ logo, nameWithLogo, company, title, heading, body, greeting, voice, name }: Props) {
@@ -37,25 +29,25 @@ export function Welcome({ logo, nameWithLogo, company, title, heading, body, gre
   const place = useRef<HTMLDivElement>(null);
   const door = useRef<SVGPathElement>(null);
   const knocked = useRef<() => void>(() => {});
+  const tapped = useRef(false);
   const entered = useRef(false);
   const [show, setShow] = useState(false);
   const [act, setAct] = useState<Act>('load');
   const [caption, setCaption] = useState(false);
-  const { start, available, muted } = useMusic();
+  const { start, available } = useMusic();
   const { face, speaking, loaded, speak, stop } = useVoice(voice);
   const hello = greetingLines(greeting, { first_name: name, company_name: firstWord(company), event_title: title });
   const words = hello.join(' ');
   const hasDoll = hello.length > 0;
-  const aloud = !!voice && !muted;
-  // The entrance reads these when it needs them, so a change never restarts it.
-  const now = useRef({ aloud, words });
+  // The entrance reads these when it needs them, so a change never restarts it. Muting the music does not silence her.
+  const now = useRef({ voice, words });
   useEffect(() => {
-    now.current = { aloud, words };
+    now.current = { voice, words };
   });
 
   // Before paint, so the page never flashes first.
   useLayoutEffect(() => {
-    if (!seen()) setShow(true);
+    setShow(true);
   }, []);
   useLayoutEffect(() => {
     if (!show) return;
@@ -103,7 +95,7 @@ export function Welcome({ logo, nameWithLogo, company, title, heading, body, gre
     };
     /** Without sound, her words are shown for as long as they take to read. */
     const greet = async () => {
-      if (now.current.aloud && (await speak())) return;
+      if (now.current.voice && (await speak())) return;
       if (gone) return;
       setCaption(true);
       await wait(Math.max(4500, now.current.words.split(' ').length * 340));
@@ -125,8 +117,9 @@ export function Welcome({ logo, nameWithLogo, company, title, heading, body, gre
       }
       await Promise.all([everything(), wait(900)]);
       if (gone) return;
-      // After signing in she may speak at once. After a reload browsers forbid sound until a tap, so people knock.
-      if (now.current.aloud && navigator.userActivation && !navigator.userActivation.hasBeenActive) {
+      // After signing in she may speak at once. After a reload most browsers forbid sound until a tap, so people knock.
+      if (now.current.voice && !(await allowSound())) {
+        if (gone) return;
         setAct('knock');
         await new Promise<void>((resolve) => (knocked.current = resolve));
         if (gone) return;
@@ -183,19 +176,20 @@ export function Welcome({ logo, nameWithLogo, company, title, heading, body, gre
     if (entered.current) return;
     entered.current = true;
     stop();
-    try {
-      sessionStorage.setItem('techsara-entered', '1');
-    } catch {
-      // Without storage the welcome appears again next time.
-    }
     if (withMusic) start();
     ref.current?.close();
     setShow(false);
   };
+  /** A tap or a key anywhere will do. Asking again from inside the tap is what unlocks the sound. */
+  const knock = () => {
+    if (act !== 'knock' || tapped.current) return;
+    tapped.current = true;
+    void allowSound().then(() => knocked.current());
+  };
   if (!show) return null;
   const pose = act === 'run' ? 'run' : act === 'aside' ? 'left' : act === 'done' ? 'happy' : undefined;
   return (
-    <dialog ref={ref} data-act={hasDoll ? act : 'done'} onClose={() => enter(false)} onClick={() => act === 'knock' && knocked.current()} aria-labelledby="welcome-title" aria-describedby={hasDoll ? 'welcome-words' : undefined} className={`welcome m-0 h-dvh max-h-none w-screen max-w-none overflow-x-hidden bg-transparent text-ink backdrop:!bg-transparent backdrop:!backdrop-blur-none ${open ? 'overflow-y-auto' : 'overflow-y-hidden'}`}>
+    <dialog ref={ref} data-act={hasDoll ? act : 'done'} onClose={() => enter(false)} onClick={knock} onKeyDown={(e) => e.key !== 'Escape' && e.key !== 'Tab' && knock()} aria-labelledby="welcome-title" aria-describedby={hasDoll ? 'welcome-words' : undefined} className={`welcome m-0 h-dvh max-h-none w-screen max-w-none overflow-x-hidden bg-transparent text-ink backdrop:!bg-transparent backdrop:!backdrop-blur-none ${open ? 'overflow-y-auto' : 'overflow-y-hidden'}`}>
       <div className="relative min-h-full">
         <div className="mx-auto flex min-h-dvh max-w-[112rem] flex-col px-5 py-4 sm:px-8 lg:py-6">
           <Brand full logo={logo} name={nameWithLogo} company={company} className="h-9" />
@@ -208,8 +202,7 @@ export function Welcome({ logo, nameWithLogo, company, title, heading, body, gre
             </div>
             {hasDoll && (
               <div ref={place} inert={!open} className="relative z-20 col-start-1 mt-4 aspect-[320/420] h-40 sm:h-56 wide:row-span-2 wide:row-start-1 wide:mt-0 wide:h-[clamp(9rem,calc(80svh-8rem),27rem)] wide:self-center wide:justify-self-center">
-                <div ref={actor} className="doll-actor" onClick={() => open && !speaking && aloud && void speak()}><Doll ref={face} speaking={speaking} pose={pose} /></div>
-                {open && voice && <button type="button" onClick={() => (speaking ? stop() : void speak())} aria-label={speaking ? 'Stop the greeting' : 'Hear the greeting'} className="absolute -right-2 top-0 z-10 grid size-10 place-items-center rounded-full border-2 border-bg bg-accent text-bg transition-transform hover:scale-110">{speaking ? <VolumeX className="size-[1.15rem]" aria-hidden /> : <Volume2 className="size-[1.15rem]" aria-hidden />}</button>}
+                <div ref={actor} className="doll-actor" onClick={() => open && !speaking && void speak()}><Doll ref={face} speaking={speaking} pose={pose} /></div>
               </div>
             )}
             <div inert={!open} className={`mt-4 flex justify-center gap-2 max-sm:[&>.btn]:min-h-12 max-sm:[&>.btn]:px-4 max-sm:[&>.btn]:text-base sm:mt-6 sm:gap-3 ${hasDoll ? 'col-start-2 max-sm:flex-col max-sm:[&>.btn]:whitespace-normal max-sm:[&>.btn]:leading-tight sm:flex-wrap' : 'flex-wrap'}`}>

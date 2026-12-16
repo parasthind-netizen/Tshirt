@@ -208,7 +208,8 @@ export function sheetSize(svg: Buffer) {
 }
 
 /** Rasterise a frozen sheet. Never stretches: a changed print size letterboxes the approved art instead. */
-export async function rasterise(svg: Buffer | string, width: number, height?: number) {
+/** A print sheet drawn at exact pixels, not yet encoded. */
+export function raster(svg: Buffer | string, width: number, height?: number) {
   const source = Buffer.isBuffer(svg) ? svg : Buffer.from(svg);
   const sheet = sheetSize(source);
   const full = height ?? Math.round((width * sheet.height) / sheet.width);
@@ -216,7 +217,6 @@ export async function rasterise(svg: Buffer | string, width: number, height?: nu
   // Ask for exact pixels up front. Density settings are applied twice to inch units and overshoot badly.
   const head = source.subarray(0, 300).toString().replace(/width="[\d.]+in" height="[\d.]+in"/, `width="${Math.round(sheet.width * scale)}" height="${Math.round(sheet.height * scale)}"`);
   return sharp(Buffer.concat([Buffer.from(head), source.subarray(300)]), { density: 72, unlimited: true })
-    .resize({ width, height: full, fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
-    .png({ compressionLevel: 8 })
-    .toBuffer();
+    .resize({ width, height: full, fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } });
 }
+export const rasterise = (svg: Buffer | string, width: number, height?: number) => raster(svg, width, height).png({ compressionLevel: 8 }).toBuffer();

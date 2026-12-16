@@ -69,19 +69,22 @@ const mail = (n: string) => `demo.${n}@techsarasolutions.com`;
 
 let browser: Browser | undefined;
 const problems: string[] = [];
-// Counts the greetings that really played to people, and notes when each part of the doll's entrance began. The browser runs muted.
+// Counts the greetings that really played to people (silence is a tenth of a second and does not count), and notes when each part of the doll's entrance began. The browser runs muted.
 const VOICE = `(() => {
   const play = HTMLMediaElement.prototype.play;
   window.said = 0;
   window.acts = [];
   HTMLMediaElement.prototype.play = function () {
     const started = play.call(this);
-    if (this.src.startsWith('blob:')) started.then(() => window.said++, () => {});
+    started.then(() => { if (this.src.startsWith('blob:') && !(this.duration < 1)) window.said++; }, () => {});
     return started;
   };
   new MutationObserver(() => {
     const act = document.querySelector('dialog.welcome')?.dataset.act;
     if (act && act !== window.acts.at(-1)) window.acts.push(act);
+    // She comes out on every page load. Only the tests about her let her.
+    const open = document.querySelector('dialog.welcome[open]');
+    if (open && !sessionStorage.getItem('test-doll')) setTimeout(() => open.close());
   }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-act'] });
 })()`;
 async function person(options: Parameters<Browser['newContext']>[0] = {}) {
@@ -101,13 +104,13 @@ const codeTo = async (to: string, after: number) => {
 };
 const heard = (page: Page) => page.evaluate(() => (window as unknown as { said: number }).said);
 const acts = (page: Page) => page.evaluate(() => (window as unknown as { acts: string[] }).acts.join(' '));
-/** Past the doll to the page itself, as with the Escape key. */
+/** Past the doll to the page itself. */
 const enter = async (page: Page) => {
-  const welcome = page.locator('dialog.welcome');
-  await welcome.waitFor();
-  await page.keyboard.press('Escape');
-  await welcome.waitFor({ state: 'detached' });
+  await page.locator('.portal-shell').waitFor();
+  if (await page.locator('dialog.welcome').count()) await page.keyboard.press('Escape');
+  await page.locator('dialog.welcome').waitFor({ state: 'detached' });
 };
+const withDoll = (page: Page, on = true) => page.evaluate((v) => (v ? sessionStorage.setItem('test-doll', '1') : sessionStorage.removeItem('test-doll')), on);
 const seated = (page: Page) => page.locator("dialog.welcome[data-act='done']").waitFor({ timeout: 60_000 });
 const loaded = (page: Page, selector: string, count: number) =>
   until(`${count} images in ${selector}`, () => page.locator(selector).evaluateAll((all, n) => all.length === n && all.every((i) => (i as HTMLImageElement).naturalWidth > 0), count));
@@ -181,6 +184,7 @@ try {
     await p.page.getByLabel('Company email').blur();
     await until('prefilled team', async () => (await p.page.getByLabel('Team name').inputValue()) === 'Sakshi Team');
     if (name === 'aarav') await shot(p.page, '03-register-mobile');
+    if (name === 'aarav') await withDoll(p.page);
     const before = lastMail();
     await p.page.getByRole('button', { name: 'Email me a code' }).click();
     await p.page.getByLabel('6-digit code').fill(await codeTo(mail(name), before));
@@ -201,6 +205,7 @@ try {
       const button = (await p.page.getByRole('button', { name: 'Enter event' }).boundingBox())!;
       ok(button.y + button.height <= p.page.viewportSize()!.height, 'the enter button is in view on a phone without scrolling');
     }
+    await withDoll(p.page, false);
     await enter(p.page);
   }
   ok((await q('SELECT count(*)::int n FROM "Employee" WHERE "registeredAt" IS NOT NULL'))[0].n === 3, 'all three registered by email code');
@@ -467,7 +472,7 @@ try {
   for (const sizes of [[[1920, 1080], [1440, 900], [1366, 650]], [[1024, 768], [820, 1180], [844, 390]], [[390, 664], [375, 553], [320, 568]]]) await Promise.all(sizes.map(async ([width, height]) => {
     const hello = await person({ viewport: { width, height }, storageState: { ...session, origins: [] } });
     // The test tool's own scripts count as clicks, so only a real one may.
-    await hello.context.addInitScript({ content: "let tapped = false; addEventListener('pointerdown', () => (tapped = true), true); Object.defineProperty(Navigator.prototype, 'userActivation', { get: () => ({ hasBeenActive: tapped, isActive: tapped }) });" });
+    await hello.context.addInitScript({ content: "let tapped = false; addEventListener('pointerdown', () => (tapped = true), true); const play = HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play = function () { return tapped ? play.call(this) : Promise.reject(new DOMException('', 'NotAllowedError')); }; sessionStorage.setItem('test-doll', '1');" });
     await hello.page.goto('/portal');
     // Opened without a click before it, so the browser allows no sound until she is fetched.
     await hello.page.getByRole('button', { name: 'Knock on the door' }).click({ timeout: 60_000 });
@@ -490,18 +495,33 @@ try {
     ok(fit.over <= 0 && fit.logo && fit.left && fit.button, `then logo, company name and button are clear, with her on the left, at ${width} × ${height}`);
     await hello.context.close();
   }));
-  const hush = await person({ storageState: session });
-  await hush.page.goto('/portal');
-  await hush.page.locator('.doll-caption').waitFor({ timeout: 60_000 });
-  await shot(hush.page, '15c-doll-caption', false);
-  ok((await heard(hush.page)) === 0 && (await hush.page.locator('.doll-caption').innerText()).includes('Welcome Nishtha'), 'someone who muted the sound reads her words instead');
-  await seated(hush.page);
-  await hush.page.getByRole('button', { name: 'Hear the greeting' }).click();
-  await hush.page.getByRole('button', { name: 'Stop the greeting' }).click();
-  await hush.page.getByRole('button', { name: 'Enter event' }).click();
-  await hush.page.locator('dialog.welcome').waitFor({ state: 'detached' });
-  ok((await heard(hush.page)) === 1, 'the greeting can be played again and stopped');
-  await hush.context.close();
+  // Nishtha muted the music earlier. The doll is never muted.
+  const again = await person({ storageState: session });
+  await again.context.addInitScript({ content: "sessionStorage.setItem('test-doll', '1')" });
+  for (const time of ['opening the site', 'a refresh']) {
+    await again.page.goto('/portal');
+    await Promise.race([again.page.getByRole('button', { name: 'Knock on the door' }).click({ timeout: 60_000 }).catch(() => {}), again.page.locator("dialog.welcome[data-act='speak']").waitFor({ timeout: 60_000 })]);
+    await seated(again.page);
+    ok((await heard(again.page)) === 1, `she comes out and is heard after ${time}, even with the music muted`);
+  }
+  ok((await again.page.getByRole('button', { name: /greeting/i }).count()) === 0, 'no speaker button sits on her');
+  await again.page.locator('.doll').click();
+  await until('her greeting again', async () => (await heard(again.page)) === 2);
+  ok(true, 'a tap on her plays it again');
+  await again.page.getByRole('button', { name: 'Enter event' }).click();
+  await again.page.locator('dialog.welcome').waitFor({ state: 'detached' });
+  await again.context.close();
+  const lost = await person({ storageState: session });
+  await lost.context.addInitScript({ content: "sessionStorage.setItem('test-doll', '1')" });
+  await lost.page.route('**/api/greeting*', (route) => route.fulfill({ status: 404 }));
+  await lost.page.goto('/portal');
+  await Promise.race([lost.page.getByRole('button', { name: 'Knock on the door' }).click({ timeout: 60_000 }).catch(() => {}), lost.page.locator('.doll-caption').waitFor({ timeout: 60_000 })]);
+  await lost.page.locator('.doll-caption').waitFor({ timeout: 60_000 });
+  await shot(lost.page, '15c-doll-caption', false);
+  ok((await lost.page.locator('.doll-caption').innerText()).includes('Welcome Nishtha'), 'if her recording cannot be fetched, her words are shown instead');
+  await lost.context.close();
+  // The missing recording was this test's own doing.
+  problems.splice(0, problems.length, ...problems.filter((p) => !/\/portal: Failed to load resource.*404/.test(p)));
   const still = await person({ ...phoneView, storageState: session, reducedMotion: 'reduce' });
   await still.page.goto('/portal/reveal');
   await enter(still.page);
@@ -512,6 +532,7 @@ try {
   ok((await still.page.locator('canvas').count()) === 0, 'reduced motion shows the flat front and back');
   await still.context.close();
   const broken = await (await browser.newContext({ baseURL: BASE, storageState: session })).newPage();
+  await broken.addInitScript({ content: VOICE });
   await broken.addInitScript({ content: VOICE });
   await broken.route('**/models/shirt.bin', (r) => r.abort());
   await broken.goto('/portal/reveal');
@@ -645,7 +666,96 @@ try {
   ok(true, 'and their home page asks them to pick');
   await shot(a, '22-auto-release');
 
-  console.log('\nRe-enroll and delete');
+  console.log('\nA whole life on the roster, voice included');
+  const clips = async () => (await q(`SELECT count(*)::int n FROM "Asset" WHERE kind = 'VOICE'`))[0].n as number;
+  const voices = (n: number, what: string) => until(`${n} recordings (${what})`, async () => (await clips()) === n, 240_000);
+  const register = async (name: string, full: string, team = 'Sakshi Team') => {
+    const p = (people[name] ??= await person()).page;
+    await p.goto('/register');
+    await withDoll(p);
+    await p.getByLabel('Full name').fill(full);
+    await p.getByLabel('Company email').fill(mail(name));
+    await p.getByLabel('Company email').blur();
+    await until('prefilled team', async () => (await p.getByLabel('Team name').inputValue()) === team);
+    // People wait a minute between two codes. The test does not.
+    await q('DELETE FROM "RateEvent"');
+    const before = lastMail();
+    await p.getByRole('button', { name: 'Email me a code' }).click();
+    await p.getByLabel('6-digit code').fill(await codeTo(mail(name), before));
+    await p.getByRole('button', { name: 'Continue' }).click();
+    await p.waitForURL('**/portal');
+  };
+  const pickPerson = async (full: string) => {
+    await a.goto('/admin/employees?show=all');
+    await a.getByLabel(`Select ${full}`).check();
+  };
+  await voices(5, 'three people and the general greeting');
+  await a.goto('/admin/employees');
+  await a.getByRole('button', { name: 'Add employee' }).click();
+  const form = a.getByRole('dialog');
+  await form.getByLabel('Full name').fill('Kavya Demo');
+  await form.getByLabel('Company email').fill(mail('kavya'));
+  await form.getByLabel('Department').fill('Engineering');
+  await form.getByLabel('Team (optional)').fill('Sakshi Team');
+  await form.getByRole('button', { name: /Add|Save/ }).click();
+  await a.getByText('Kavya Demo').first().waitFor();
+  await voices(6, 'the new person');
+  ok(true, 'adding an employee is enough for their greeting to be recorded');
+  await register('kavya', 'Kavya Demo');
+  await seated(people.kavya.page);
+  ok((await heard(people.kavya.page)) === 1 && (await acts(people.kavya.page)) === 'load door run speak aside done', 'a new person is greeted aloud right after registering, without another tap');
+  await withDoll(people.kavya.page, false);
+  await enter(people.kavya.page);
+
+  // Someone who types another name than the roster has.
+  await q('UPDATE "Employee" SET "fullName" = \'K Demo\' WHERE email = $1', [mail('kavya')]);
+  await pickPerson('K Demo');
+  await a.getByRole('button', { name: 'Re-enroll' }).click();
+  await a.getByRole('dialog').getByRole('button', { name: 'Re-enroll' }).click();
+  await a.getByText(/K Demo re-enrolled/).waitFor();
+  await register('kavya', 'Devansh Demo');
+  await voices(6, 'the name typed at registration, and the old one gone');
+  ok((await q('SELECT "fullName" n FROM "Employee" WHERE email = $1', [mail('kavya')]))[0].n === 'Devansh Demo', 'a name typed at registration is recorded, and the old recording is removed');
+  await seated(people.kavya.page);
+  await withDoll(people.kavya.page, false);
+  await enter(people.kavya.page);
+
+  await pickPerson('Devansh Demo');
+  await a.getByRole('button', { name: 'Disable account' }).click();
+  await a.getByRole('dialog').getByRole('button', { name: 'Disable account' }).click();
+  await until('disabled', async () => !(await q('SELECT active FROM "Employee" WHERE email = $1', [mail('kavya')]))[0].active);
+  await people.kavya.page.goto('/portal');
+  ok(people.kavya.page.url().endsWith('/login'), 'a disabled person is signed out at once');
+  await q('DELETE FROM "RateEvent"');
+  const quiet = lastMail();
+  await people.kavya.page.getByLabel('Company email').fill(mail('kavya'));
+  await people.kavya.page.getByRole('button', { name: 'Email me a code' }).click();
+  await people.kavya.page.getByLabel('6-digit code').waitFor();
+  await people.kavya.page.waitForTimeout(1500);
+  ok(!inbox.some((m) => m.id > quiet && m.to === mail('kavya')), 'and gets no code');
+  await voices(5, 'a disabled person needs none');
+  await pickPerson('Devansh Demo');
+  await a.getByRole('button', { name: 'Enable account' }).click();
+  await until('enabled', async () => (await q('SELECT active FROM "Employee" WHERE email = $1', [mail('kavya')]))[0].active);
+  await voices(6, 'enabled again');
+  ok(true, 'disabling and enabling takes the recording away and brings it back');
+  await q('DELETE FROM "RateEvent"');
+  const tab = people.kavya.page;
+  await tab.goto('/login');
+  await withDoll(tab);
+  const signIn = lastMail();
+  await tab.getByLabel('Company email').fill(mail('kavya'));
+  await tab.getByRole('button', { name: 'Email me a code' }).click();
+  await tab.getByLabel('6-digit code').fill(await codeTo(mail('kavya'), signIn));
+  await tab.getByRole('button', { name: 'Continue' }).click();
+  await tab.waitForURL('**/portal');
+  await seated(tab);
+  ok((await heard(tab)) === 1, 'they sign in again, and the doll greets them aloud');
+  await withDoll(tab, false);
+  await enter(tab);
+
+  console.log('\nRe-enroll: the whole event a second time');
+  await people.aarav.page.goto('/portal/designs');
   await a.goto('/admin/employees');
   await a.getByLabel('Select Aarav Demo').check();
   await shot(a, '23-people-selected');
@@ -656,27 +766,66 @@ try {
   await a.getByText(/Aarav Demo re-enrolled/).waitFor();
   await people.aarav.page.goto('/portal');
   ok(people.aarav.page.url().endsWith('/login'), 'a re-enrolled person is signed out');
-  await people.aarav.page.goto('/register');
-  await people.aarav.page.getByLabel('Full name').fill('Aarav Demo');
-  await people.aarav.page.getByLabel('Company email').fill(mail('aarav'));
-  await people.aarav.page.getByLabel('Company email').blur();
-  await until('prefilled team', async () => (await people.aarav.page.getByLabel('Team name').inputValue()) === 'Sakshi Team');
-  const again = lastMail();
-  await people.aarav.page.getByRole('button', { name: 'Email me a code' }).click();
-  await people.aarav.page.getByLabel('6-digit code').fill(await codeTo(mail('aarav'), again));
-  await people.aarav.page.getByRole('button', { name: 'Continue' }).click();
-  await people.aarav.page.waitForURL('**/portal');
+  ok((await clips()) === 6, 'their recording stays, as they will be back');
+  await register('aarav', 'Aarav Demo');
+  await seated(people.aarav.page);
+  ok((await heard(people.aarav.page)) === 1, 'the doll comes out and speaks again, in the same browser tab');
+  await people.aarav.page.getByRole('button', { name: 'Enter event' }).click();
+  await withDoll(people.aarav.page, false);
   await people.aarav.page.getByRole('heading', { name: /You’re in/ }).waitFor();
   ok(true, 'and starts again from an empty home page after registering');
   await a.goto('/admin/chains');
   await a.getByText('Teams that need a chain').waitFor();
-  ok(true, 'the team is offered a new chain');
+  await a.getByRole('button', { name: 'Set up chain' }).click();
+  await a.waitForURL('**/admin/chains/*');
+  await a.getByRole('heading', { name: 'Order' }).waitFor();
+  const second = await a.locator('section[aria-label="Chain order"] li span.font-medium').allTextContents();
+  ok(second.sort().join() === 'Aarav Demo,Devansh Demo', `the new chain has only the people without a shirt (${second.join(', ')})`);
+  const secondRound = lastMail();
+  await a.getByRole('button', { name: 'Publish now' }).click();
+  await a.getByText('Chain published. The first turn is open.').waitFor();
+  const opener = (await q('SELECT e.email FROM "ChainTurn" t JOIN "Employee" e ON e.id = t."authorId" JOIN "Chain" c ON c.id = t."chainId" WHERE t.status = \'OPEN\' AND c.status = \'ACTIVE\''))[0].email;
+  const pair = opener === mail('aarav') ? ['aarav', 'kavya'] : ['kavya', 'aarav'];
+  await until('the second turn email', () => inbox.some((m) => m.id > secondRound && m.to === opener && /Your turn/.test(m.subject)));
+  await write(pair[0], 'Fast learner', 'Picked up the billing system in a week and then taught it to the rest of us.', 'Learns it by Monday, teaches it by Friday');
+  await until('the other turn', async () => (await q('SELECT e.email FROM "ChainTurn" t JOIN "Employee" e ON e.id = t."authorId" WHERE t.status = \'OPEN\''))[0]?.email === mail(pair[1]));
+  await write(pair[1], 'Steady under pressure', 'Kept the release calm when two servers failed, and had both back within the hour.', 'The calm in every storm');
+  await until('designs released again', () => ['aarav', 'kavya'].every((x) => inbox.some((m) => m.id > secondRound && m.to === mail(x) && /T-shirt has been released/.test(m.subject))), 90_000);
+  ok(true, 'feedback, designs, release and emails all run again by themselves');
+  // The earlier part left the choice of design and colour fixed for everyone.
+  await q(`UPDATE "Setting" SET value = value || '{"designOpen":true,"colourOpen":true,"typeOpen":true}'::jsonb WHERE key = 'shirtChoice'`);
+  const r2 = people.aarav.page;
+  await r2.goto('/portal/designs');
+  await loaded(r2, '[role=radio] img', 6);
+  ok(!(await r2.locator('body').innerText()).includes('Finds the bug') && JSON.stringify(await q('SELECT r.spec FROM "Design" d JOIN "DesignRevision" r ON r.id = d."currentRevisionId" JOIN "DesignSet" s ON s.id = d."setId" JOIN "Employee" e ON e.id = s."employeeId" WHERE e.email = $1', [mail('aarav')])).includes(pair[0] === 'aarav' ? 'calm in every storm' : 'teaches it by Friday'), 'the new designs use only the new words');
+  await r2.getByRole('radio', { name: 'Design 3' }).click();
+  await r2.getByLabel('Size', { exact: true }).selectOption({ label: 'L' });
+  await r2.getByLabel('Colour', { exact: true }).selectOption({ label: 'White' });
+  await r2.getByLabel('Shirt type').selectOption({ label: 'Round neck' });
+  await r2.getByRole('button', { name: 'Review my T-shirt' }).click();
+  await r2.getByRole('button', { name: 'Submit for Printing' }).click();
+  await r2.waitForURL('**/portal/reveal');
+  await until('the order email', () => inbox.some((m) => m.id > secondRound && m.to === mail('aarav') && /^T-shirt order .* received/.test(m.subject)));
+  await a.goto('/admin/orders');
+  await a.getByText('Aarav Demo').first().waitFor();
+  ok((await q('SELECT count(*)::int n FROM "ShirtOrder" o JOIN "Employee" e ON e.id = o."employeeId" WHERE e.email = $1', [mail('aarav')]))[0].n === 1, 'the second order is on the final print list, once');
+
+  console.log('\nDelete');
   await a.goto('/admin/employees');
   await a.getByLabel('Select everyone on this page').check();
   await a.getByRole('button', { name: 'Delete' }).click();
   await a.getByRole('button', { name: 'Delete permanently' }).click();
   await a.getByText('No employees here yet').waitFor();
   ok((await q('SELECT (SELECT count(*) FROM "Employee") + (SELECT count(*) FROM "Chain") + (SELECT count(*) FROM "Feedback") + (SELECT count(*) FROM "ShirtOrder") AS n'))[0].n === '0', 'deleting everyone leaves no test data behind');
+  await voices(2, 'only the general greeting');
+  ok(true, 'and nobody’s name stays recorded');
+  for (const name of ['aarav', 'kavya', 'nishtha']) {
+    await people[name].page.goto('/portal');
+    if (!people[name].page.url().endsWith('/login')) throw new Error(`${name} is still signed in after being deleted`);
+  }
+  ok(true, 'and nobody is still signed in');
+  // Pages that were open when their owner was signed out may still have asked for a picture.
+  problems.splice(0, problems.length, ...problems.filter((p) => !/\/portal.*Failed to load resource.*401/.test(p)));
   ok(!problems.length, `no browser errors${problems.length ? `:\n${[...new Set(problems)].join('\n')}` : ''}`);
   console.log(`\n${passed} checks passed. Screenshots: ${OUT}`);
 } catch (error) {

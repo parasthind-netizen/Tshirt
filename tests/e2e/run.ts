@@ -219,6 +219,16 @@ try {
   await late0.page.goto('/login');
   await late0.page.getByRole('button', { name: 'Email me a code' }).waitFor();
   ok((await late0.page.getByRole('button', { name: 'Use the admin setup code' }).count()) === 0, 'the setup code is gone once emailed codes work');
+  await late0.page.route('**/login', async (route) => {
+    if (route.request().method() === 'POST') await new Promise((r) => setTimeout(r, 6500));
+    await route.continue();
+  });
+  await late0.page.getByLabel('Company email').fill(mail('nobody'));
+  await late0.page.getByRole('button', { name: 'Email me a code' }).click();
+  await late0.page.getByText(/Still sending/).waitFor();
+  await shot(late0.page, '04c-code-in-line', false);
+  await late0.page.getByLabel('6-digit code').waitFor();
+  ok(true, 'someone whose code takes long is asked to keep the page open, and then gets on');
   await late0.context.close();
 
   // First the careful way, with an admin checking each set. Automatic release is tested at the end.

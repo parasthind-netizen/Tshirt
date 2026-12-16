@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useId, useRef, useState } from 'react';
 import { getRegistrationHints, sendRegistrationCode } from '@/app/actions/auth';
-import { OtpStep } from '@/components/otp-step';
+import { InLine, OtpStep } from '@/components/otp-step';
 import { Field } from '@/components/ui/bits';
 import { useAction } from '@/components/ui/use-action';
 
@@ -49,6 +49,7 @@ export function RegisterForm() {
         </div>
       )}
       <button className="btn btn-primary w-full" disabled={pending}>{pending ? 'Sending…' : 'Email me a code'}</button>
+      <InLine pending={pending} />
       <p className="text-[0.925rem] text-muted">Already registered? <Link className="link" href="/login">Sign in</Link></p>
     </form>
   );

@@ -49,21 +49,57 @@ function resolveSmtp(smtp: Settings['smtp']): Smtp | null {
 
 type Outgoing = { id: string; to: string; subject: string; html: string; text: string };
 
+const connection = (config: Smtp) => ({
+  // Nodemailer asks the network's DNS server about "localhost", which can time out. Use loopback directly.
+  host: config.host === 'localhost' ? '127.0.0.1' : config.host, port: config.port, secure: config.tls === 'tls', requireTLS: config.tls === 'starttls', ignoreTLS: config.tls === 'none',
+  auth: config.username ? { user: config.username, pass: config.password } : undefined,
+  connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000,
+});
+const letter = async (config: Smtp, mail: Outgoing) => ({
+  from: config.from, to: mail.to, subject: mail.subject, html: mail.html, text: mail.text, attachments: await inlineImages(mail.html),
+  // Stable per message, so a provider can recognise a repeat of the same email.
+  messageId: `<${mail.id}@${config.from.address.split('@')[1] ?? 'localhost'}>`,
+});
+
 async function transmit(config: Smtp, mail: Outgoing) {
-  const transport = nodemailer.createTransport({
-    // Nodemailer asks the network's DNS server about "localhost", which can time out. Use loopback directly.
-    host: config.host === 'localhost' ? '127.0.0.1' : config.host, port: config.port, secure: config.tls === 'tls', requireTLS: config.tls === 'starttls', ignoreTLS: config.tls === 'none',
-    auth: config.username ? { user: config.username, pass: config.password } : undefined,
-    connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000,
-  });
+  const transport = nodemailer.createTransport(connection(config));
   try {
-    await transport.sendMail({
-      from: config.from, to: mail.to, subject: mail.subject, html: mail.html, text: mail.text, attachments: await inlineImages(mail.html),
-      // Stable per message, so a provider can recognise a repeat of the same email.
-      messageId: `<${mail.id}@${config.from.address.split('@')[1] ?? 'localhost'}>`,
-    });
+    await transport.sendMail(await letter(config, mail));
   } finally {
     transport.close();
+  }
+}
+
+/**
+ * Codes go out over a few connections that stay open, and wait in line for them. When a whole company signs in
+ * together, one connection and one login per code would make a provider such as Google turn people away.
+ */
+const openLine = (config: Smtp) => nodemailer.createTransport({ ...connection(config), pool: true, maxConnections: 4 });
+// Kept on globalThis because the website may load this file once per page, and they must share one line.
+const shared = globalThis as unknown as { __codeLine?: { config: string; transport: ReturnType<typeof openLine> } };
+function codeLine(config: Smtp) {
+  const key = JSON.stringify(config);
+  if (shared.__codeLine?.config !== key) {
+    shared.__codeLine?.transport.close();
+    shared.__codeLine = { config: key, transport: openLine(config) };
+  }
+  return shared.__codeLine.transport;
+}
+
+/** The server is busy, or the connection was lost before it had the message. Both are worth another try. */
+const passing = ({ responseCode, code, command }: { responseCode?: number; code?: string; command?: string }) =>
+  responseCode ? responseCode >= 400 && responseCode < 500 : command !== 'DATA' && ['ECONNECTION', 'ESOCKET', 'ECONNRESET'].includes(code ?? '');
+
+async function transmitCode(config: Smtp, mail: Outgoing) {
+  // Cloudflare stops waiting after 100 seconds, so give up before that with an answer people can read.
+  const message = { ...(await letter(config, mail)), signal: AbortSignal.timeout(80_000) };
+  for (const pause of [2000, 5000, 0]) {
+    try {
+      return await codeLine(config).sendMail(message);
+    } catch (error) {
+      if (!pause || !passing(error as Parameters<typeof passing>[0])) throw error;
+      await new Promise((resolve) => setTimeout(resolve, pause));
+    }
   }
 }
 
@@ -99,7 +135,7 @@ export async function saveTemplate(actor: Actor, input: { key: TemplateKey; subj
 
 export const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
 
-/** Codes are sent straight from the request: no queue, no toggle, and no stored copy of the code. */
+/** Codes are sent while the person waits: no toggle, no place in the event email queue, and no stored copy of the code. */
 export async function sendOtpEmail(purpose: 'REGISTRATION' | 'LOGIN', email: string, otp: { code: string; name: string; minutes: number; otpId: string }) {
   const key: TemplateKey = purpose === 'REGISTRATION' ? 'registration_otp' : 'login_otp';
   const [event, smtp, template] = await Promise.all([getSetting('event'), getSetting('smtp'), getTemplate(key)]);
@@ -110,7 +146,7 @@ export async function sendOtpEmail(purpose: 'REGISTRATION' | 'LOGIN', email: str
   try {
     config = resolveSmtp(smtp);
     if (!config) throw new AppError('No email server is configured.');
-    await transmit(config, { id: otp.otpId, to: email, ...mail });
+    await transmitCode(config, { id: otp.otpId, to: email, ...mail });
   } catch (error) {
     failure = describe(error, config).replaceAll(otp.code, '••••••');
   }

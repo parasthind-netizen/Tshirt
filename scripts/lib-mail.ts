@@ -42,5 +42,5 @@ export async function startMailCatcher(smtpPort = 1025, webPort = 8025) {
     new Promise<void>((ok, fail) => smtp.on('error', fail).listen(smtpPort, '127.0.0.1', ok)),
     new Promise<void>((ok, fail) => web.on('error', fail).listen(webPort, '127.0.0.1', ok)),
   ]);
-  return { inbox, stop: async () => { smtp.close(); web.close(); } };
+  return { inbox, smtp, stop: async () => { smtp.close(); web.close(); } };
 }

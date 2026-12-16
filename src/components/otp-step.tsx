@@ -6,6 +6,20 @@ import { allowSound } from './portal/voice';
 import { Field } from './ui/bits';
 import { useAction } from './ui/use-action';
 
+/** Shown under the button when a code takes long, so that nobody reloads the page and loses their place in line. */
+export function InLine({ pending }: { pending: boolean }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setTimeout(() => setSlow(true), 5000);
+    return () => {
+      clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [pending]);
+  return <p role="status" className="text-[0.925rem] text-muted empty:hidden">{slow ? 'Still sending. When many people ask together it can take up to a minute. Please keep this page open.' : ''}</p>;
+}
+
 export function OtpStep({ email, note, resend, onBack }: { email: string; note: ReactNode; resend: () => Promise<boolean>; onBack: () => void }) {
   const [code, setCode] = useState('');
   const [wait, setWait] = useState(45);

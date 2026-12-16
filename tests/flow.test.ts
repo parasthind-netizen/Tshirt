@@ -132,6 +132,38 @@ describe('registration and sign-in', () => {
   });
 });
 
+describe('a whole company signing in together', () => {
+  const crowd = (n: number, name: string) => Promise.all(Array.from({ length: n }, (_, i) => db.user.create({ data: { email: mail(`${name}${i}`), name: `Crowd ${i}`, role: 'ADMIN' } })));
+  const codesTo = (name: string) => inbox.inbox.filter((m) => m.to.startsWith(`demo.${name}`)).map((m) => m.to);
+  it('gets every code over a few shared connections', async () => {
+    const users = await crowd(60, 'crowd');
+    let most = 0;
+    inbox.smtp.onConnect = (_session, done) => {
+      most = Math.max(most, inbox.smtp.connections.size);
+      done();
+    };
+    await Promise.all(users.map((u) => auth.requestLoginCode(u.email, '4.4.4.4')));
+    expect(new Set(codesTo('crowd')).size).toBe(60);
+    expect(codesTo('crowd')).toHaveLength(60);
+    expect(most).toBeLessThanOrEqual(5);
+  });
+  it('gets them too when the mail server is busy for a moment, and hears about it when it stays busy', async () => {
+    const users = await crowd(6, 'busy');
+    const busy = (times: number) => {
+      inbox.smtp.onMailFrom = (_address, _session, done) => done(times-- > 0 ? Object.assign(new Error('4.7.0 Try again later'), { responseCode: 421 }) : undefined);
+    };
+    busy(3);
+    await Promise.all(users.map((u) => auth.requestLoginCode(u.email, '4.4.4.4')));
+    expect(codesTo('busy')).toHaveLength(6);
+    await unthrottle();
+    busy(Infinity);
+    await expect(auth.requestLoginCode(users[0].email, '4.4.4.4')).rejects.toThrow(/could not send the email just now/);
+    busy(0);
+    await db.user.deleteMany({ where: { name: { startsWith: 'Crowd ' } } });
+    await unthrottle();
+  });
+});
+
 describe('feedback chain', () => {
   let chainId = '';
   it('rejects broken orders', async () => {

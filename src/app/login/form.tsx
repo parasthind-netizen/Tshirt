@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { sendLoginCode, setupCodeSignIn } from '@/app/actions/auth';
-import { OtpStep } from '@/components/otp-step';
+import { InLine, OtpStep } from '@/components/otp-step';
 import { Field } from '@/components/ui/bits';
 import { useAction } from '@/components/ui/use-action';
 
@@ -38,6 +38,7 @@ export function LoginForm({ setup }: { setup: boolean }) {
         {(props) => <input {...props} className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required autoFocus />}
       </Field>
       <button className="btn btn-primary w-full" disabled={pending}>{pending ? 'Sending…' : 'Email me a code'}</button>
+      <InLine pending={pending} />
       <p className="text-[0.925rem] text-muted">First time here? <Link className="link" href="/register">Register for the event</Link></p>
       {setup && <p className="border-t border-line pt-4 text-[0.925rem] text-muted">Setting up the site? <button type="button" className="link" onClick={() => setMode('setup')}>Use the admin setup code</button></p>}
     </form>

@@ -2,7 +2,7 @@
 import { ArrowDown, ArrowUp, CornerDownLeft, Plus, Shuffle, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { cancelChain, checkChain, extendTurn, generateNow, previewChainRevision, publishChain, reopenTurn, reviseChain, saveChain, shuffleChain, startChain } from '@/app/actions/admin';
+import { cancelChain, checkChain, extendTurn, generateNow, letTeamStart, previewChainRevision, publishChain, reopenTurn, reviseChain, saveChain, saveChainStart, shuffleChain, startChain } from '@/app/actions/admin';
 import { Field, Notice } from '@/components/ui/bits';
 import { Dialog } from '@/components/ui/dialog';
 import { useAction } from '@/components/ui/use-action';
@@ -12,6 +12,43 @@ export function StartChain({ teamId }: { teamId: string }) {
   const { act, pending } = useAction();
   const router = useRouter();
   return <button type="button" className="btn btn-quiet btn-sm" disabled={pending} onClick={async () => { const r = await act(() => startChain(teamId), { refresh: false }); if (r) router.push(`/admin/chains/${r.data}`); }}>Set up chain</button>;
+}
+
+export function LetTeamStart({ teamId }: { teamId: string }) {
+  const { act, pending } = useAction();
+  return <button type="button" className="btn btn-quiet btn-sm" disabled={pending} onClick={() => act(() => letTeamStart(teamId), { success: 'This team starts by itself again.' })}>Start by itself again</button>;
+}
+
+/** The switch for chains that start without an admin. `ready` counts the teams that would start at once. */
+export function ChainStart({ on, startBy, tz, ready, notYet }: { on: boolean; startBy: string | null; tz: string; ready: number; notYet: string | null }) {
+  const [confirm, setConfirm] = useState(false);
+  const saved = toLocalInput(startBy, tz);
+  const [limit, setLimit] = useState(saved);
+  const { act, pending } = useAction();
+  const set = async (auto: boolean) => {
+    if (await act(() => saveChainStart({ auto, startBy }), { success: auto ? 'Chains now start by themselves.' : 'Chains now wait for you to start them.' })) setConfirm(false);
+  };
+  return (
+    <div className="glass mb-9 p-5">
+      <label className="flex items-start gap-3">
+        <input type="checkbox" className="check mt-0.5" checked={on} disabled={pending} onChange={(e) => (e.target.checked && ready && !notYet ? setConfirm(true) : void set(e.target.checked))} />
+        <span>
+          <span className="font-semibold">Start chains automatically</span>
+          <span className="hint block">{on ? 'A team’s chain starts as soon as everyone in the team has registered, in a random order. Someone who joins or starts over later gets a round of their own with a teammate.' : 'You set up and publish the chain of each team yourself.'}</span>
+          {on && notYet && <span className="mt-1.5 block text-[0.925rem] text-warn">{notYet}</span>}
+        </span>
+      </label>
+      {on && (
+        <form className="mt-4 flex flex-wrap items-start gap-3 sm:pl-8" onSubmit={(e) => { e.preventDefault(); void act(() => saveChainStart({ auto: on, startBy: fromLocalInput(limit, tz) }), { success: limit ? 'Date saved.' : 'Teams now wait until everyone has registered.' }); }}>
+          <div className="w-full sm:max-w-sm"><Field label="Do not wait for late people after (optional)" hint={`Then a team starts with those who have registered, at least two. Time zone: ${tz}`}>{(p) => <input {...p} className="input" type="datetime-local" value={limit} onChange={(e) => setLimit(e.target.value)} />}</Field></div>
+          <button className="btn btn-quiet sm:mt-[1.9rem]" disabled={pending || limit === saved}>Save date</button>
+        </form>
+      )}
+      <Dialog open={confirm} onClose={() => setConfirm(false)} title="Start chains automatically?" footer={<><button type="button" className="btn btn-quiet" onClick={() => setConfirm(false)}>Cancel</button><button type="button" className="btn btn-primary" disabled={pending} onClick={() => void set(true)}>Turn on and start</button></>}>
+        <p>{ready === 1 ? 'One team has registered completely and starts' : `${ready} teams have registered completely and start`} within a few seconds. The first person in each gets an email.</p>
+      </Dialog>
+    </div>
+  );
 }
 
 export function GenerateDesigns({ chainId }: { chainId: string }) {
@@ -26,7 +63,7 @@ export function CancelChain({ id, draft, submitted }: { id: string; draft: boole
     <>
       <button type="button" className="btn btn-danger" onClick={() => setOpen(true)}>Cancel chain</button>
       <Dialog open={open} onClose={() => setOpen(false)} title="Cancel this chain?" footer={<><button type="button" className="btn btn-quiet" onClick={() => setOpen(false)}>Keep the chain</button><button type="button" className="btn btn-danger" disabled={pending} onClick={async () => { if (await act(() => cancelChain(id), { success: 'Chain cancelled.' })) setOpen(false); }}>Cancel chain</button></>}>
-        {draft ? <p>Nobody has been notified yet. You can set up a new chain for this team afterwards.</p> : <p>Unfinished turns are withdrawn and nobody else will be asked to write. {submitted ? `The ${submitted} submitted feedback ${submitted === 1 ? 'entry is' : 'entries are'} kept, but will not become T-shirt designs.` : ''} You can then start a new chain for this team.</p>}
+        {draft ? <p>Nobody has been notified yet. The team then waits until you set up a new chain, or let it start by itself again under Feedback Chains.</p> : <p>Unfinished turns are withdrawn and nobody else will be asked to write. {submitted ? `The ${submitted} submitted feedback ${submitted === 1 ? 'entry is' : 'entries are'} kept, but will not become T-shirt designs.` : ''} The team then waits until you set up a new chain, or let it start by itself again under Feedback Chains.</p>}
       </Dialog>
     </>
   );

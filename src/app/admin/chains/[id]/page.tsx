@@ -8,6 +8,7 @@ import { ChainRing } from '@/components/chain-ring';
 import { Live } from '@/components/portal/live';
 import { Notice, PageHead, Pill } from '@/components/ui/bits';
 import { formatWhen } from '@/lib/dates';
+import { planStart, startRules, startView } from '@/server/chain-start';
 import { checkOrder } from '@/server/chains';
 import { db } from '@/server/db';
 import { requireAdmin } from '@/server/session';
@@ -27,6 +28,8 @@ export default async function ChainPage({ params }: { params: Promise<{ id: stri
     db.employee.findMany({ where: { OR: [{ teamId: chain.teamId, active: true }, { id: { in: chain.memberOrder } }] }, select: { id: true, fullName: true, registeredAt: true, active: true } }),
     checkOrder(db, chain.teamId, chain.memberOrder),
   ]);
+  const rules = await startRules();
+  const plan = chain.status === 'DRAFT' && rules.auto ? planStart(await db.team.findUniqueOrThrow({ where: { id: chain.teamId }, select: startView }), rules.startBy).state : null;
   const ids = [id, ...chain.turns.map((t) => t.id)];
   const activity = await db.activity.findMany({ where: { entityType: { in: ['Chain', 'ChainTurn'] }, entityId: { in: ids } }, orderBy: { id: 'desc' }, take: 60, include: { employee: { select: { id: true, fullName: true } } } });
   const people = members.map((m) => ({ id: m.id, name: m.fullName, registered: !!m.registeredAt }));
@@ -44,7 +47,7 @@ export default async function ChainPage({ params }: { params: Promise<{ id: stri
       {!draft && <Live />}
       <p className="mb-3 text-[0.925rem]"><Link className="link" href="/admin/chains">All chains</Link></p>
       <PageHead title={chain.team.name} actions={<>{chain.status === 'COMPLETE' && <Link className="btn btn-primary" href="/admin/designs">Review designs</Link>}{chain.status !== 'COMPLETE' && chain.status !== 'CANCELLED' && <CancelChain id={id} draft={draft} submitted={live.filter((t) => t.status === 'SUBMITTED').length} />}</>}>
-        {chain.status === 'DRAFT' && 'Draft. Nobody has been notified.'}
+        {chain.status === 'DRAFT' && `Draft. Nobody has been notified.${plan === 'waiting' ? ' It starts by itself once everyone in it has registered. You can also publish it now.' : plan === 'ready' ? (rules.when === 'before' ? ` It starts by itself ${formatWhen(rules.startsAt, tz)}.` : rules.when === 'during' ? ' It starts by itself in a few seconds.' : '') : ''}`}
         {chain.status === 'SCHEDULED' && `Starts ${formatWhen(chain.scheduledAt, tz)}.`}
         {chain.status === 'ACTIVE' && `Published ${formatWhen(chain.publishedAt, tz)}.`}
         {chain.status === 'COMPLETE' && `Completed ${formatWhen(chain.completedAt, tz)}.`}

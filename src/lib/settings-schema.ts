@@ -94,6 +94,8 @@ export const settingsSchemas = {
     design2: designTemplateSchema.prefault(ORIGINAL_TEMPLATES.design2),
     design3: designTemplateSchema.prefault(ORIGINAL_TEMPLATES.design3),
   }),
+  /** Whether a team's chain starts by itself once everyone has registered, and from when it no longer waits for the rest. */
+  chains: z.object({ auto: z.boolean().default(true), startBy: iso.default(null) }),
   /** Whether finished designs go straight to employees, or wait for an admin. */
   release: z.object({ auto: z.boolean().default(true) }),
   shirtChoice: z

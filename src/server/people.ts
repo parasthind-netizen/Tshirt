@@ -1,6 +1,7 @@
 import { log, type Actor } from './activity';
 import { db, Prisma, type Db, type Tx } from './db';
 import { AppError } from './errors';
+import { getSetting } from './settings';
 import { employeeSnapshot } from './teams';
 
 export type ResetMode = 'reenroll' | 'delete';
@@ -41,7 +42,9 @@ export async function resetImpact(rawIds: string[], mode: ResetMode) {
     notes.push(`The running ${chain.team.name} chain is cancelled for the whole team.${wrote.length ? ` ${some(wrote.map((t) => t.author.fullName))} will have to write again.` : ''}`);
   }
   const teams = [...new Set(people.flatMap((p) => (p.team ? [p.team.name] : [])))];
-  if (mode === 'reenroll' && teams.length) notes.push(`Afterwards, set up a new feedback chain for ${some(teams)} under Feedback Chains.`);
+  const { auto } = await getSetting('chains');
+  if (teams.length && auto && (mode === 'reenroll' || chains.some((c) => c.status === 'ACTIVE'))) notes.push(`A new feedback chain starts by itself once everyone in ${some(teams)} has registered.`);
+  else if (teams.length && mode === 'reenroll') notes.push(`Afterwards, set up a new feedback chain for ${some(teams)} under Feedback Chains.`);
   if (chains.some((c) => c.status === 'COMPLETE' && c.turns.some((t) => !ids.includes(t.authorId)))) notes.push('Teammates who are not selected keep their own designs and orders.');
   return notes;
 }
@@ -81,6 +84,8 @@ export async function resetPeople(actor: Actor, rawIds: string[], mode: ResetMod
     await tx.emailMessage.updateMany({ where: { employeeId: { in: ids }, status: 'QUEUED' }, data: { status: 'SKIPPED', lastError: mode === 'delete' ? 'The person was deleted' : 'The person was re-enrolled' } });
     await tx.$executeRaw`UPDATE "EmailMessage" SET "dedupeKey" = "dedupeKey" || ${`:before:${now.getTime()}`} WHERE "employeeId" IN (${Prisma.join(ids)})`;
     await tx.employee.updateMany({ where: { id: { in: ids } }, data: { registeredAt: null, enrolledAt: now } });
+    // Starting over includes the chain, also where an admin had cancelled it.
+    if (mode === 'reenroll') await tx.team.updateMany({ where: { id: { in: people.flatMap((p) => p.teamId ?? []) } }, data: { chainsHeld: false } });
 
     for (const chain of chains) {
       if (chain.status === 'DRAFT' || chain.status === 'SCHEDULED') {

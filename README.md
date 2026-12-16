@@ -110,11 +110,13 @@ For S3 file storage instead of the local volume, attach an instance role with [d
 3. **Event Settings**: set the order cutoff, and the vendor’s print size and DPI.
 4. **Email & Templates**: save the SMTP server and send a test.
 5. **Employees**: import the roster.
+6. **Feedback Chains**: chains start by themselves. Choose a date after which teams stop waiting for people who have not registered, or leave it empty.
 
 Set print size and logos before approving designs. Approved artwork is frozen, so later changes apply only to new revisions.
 
 ## How it behaves
 
+- **Automatic chains.** With “Start chains automatically” on (the default), a team’s chain starts within seconds of its last member registering, in a random order. Nothing starts before the event’s start date or after its end. A draft starts the same way, in its saved order, when the last person in it registers; a draft made when everyone had already registered waits for the admin. Two or more people who join late or start over get a chain of their own, and one person alone gets a chain with one teammate. Cancelling a chain holds that team back until an admin sets up a new chain, lets it start by itself again, or re-enrolls someone in it. Someone who never registers holds up their team until the date under Feedback Chains, or until their account is disabled.
 - **One turn at a time.** A database index allows only one open turn per chain, and each submission locks the chain. Reopening an earlier turn pauses the open one, which then gets a fresh deadline.
 - **One 3D shirt.** The employee pages share a single 3D scene. Pages mark where the shirt should be and it moves there. Slow computers get a lower resolution, then a still shirt. People who ask for less motion get a still shirt, and devices without 3D get pictures.
 - **Email pictures.** The logo from Branding & Music and the shirt pictures travel inside each email, so they show even when the site is private. With event colours other than the standard navy and ice blue, emails use a plain header instead of the stock banner.

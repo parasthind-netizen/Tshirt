@@ -32,7 +32,7 @@ export async function checkOrder(client: Db, teamId: string, order: string[]) {
     else if (!person.registeredAt) warnings.push(`${person.fullName} has not registered yet. Their turn will wait until they do.`);
   }
   for (const person of people.values()) {
-    if (person.teamId === teamId && person.active && !person.designSet && !order.includes(person.id)) warnings.push(`${person.fullName} is in the team but not in this chain, so they will not get a T-shirt design.`);
+    if (person.teamId === teamId && person.active && !person.designSet && !order.includes(person.id)) warnings.push(`${person.fullName} is in the team but not in this chain, so it gives them no T-shirt design.`);
   }
   return { errors, warnings };
 }
@@ -41,12 +41,16 @@ export async function shuffledMembers(teamId: string) {
   const members = await db.employee.findMany({ where: { teamId, active: true }, select: { id: true, designSet: { select: { id: true } } } });
   // For a second round, start with the people who still need a shirt. One person alone needs partners, so then take everyone.
   const fresh = members.filter((m) => !m.designSet);
-  const ids = (fresh.length >= 2 ? fresh : members).map((e) => e.id);
-  for (let i = ids.length - 1; i > 0; i--) {
+  return shuffle((fresh.length >= 2 ? fresh : members).map((e) => e.id));
+}
+
+export function shuffle<T>(list: T[]) {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
-    [ids[i], ids[j]] = [ids[j], ids[i]];
+    [out[i], out[j]] = [out[j], out[i]];
   }
-  return ids;
+  return out;
 }
 
 export async function createChain(actor: Actor, teamId: string) {
@@ -57,6 +61,7 @@ export async function createChain(actor: Actor, teamId: string) {
     const open = await tx.chain.findFirst({ where: { teamId, status: { in: ['DRAFT', 'SCHEDULED', 'ACTIVE'] } } });
     if (open) return open;
     const chain = await tx.chain.create({ data: { teamId, turnDurationMinutes, memberOrder }, include: { team: true } });
+    await tx.team.update({ where: { id: teamId }, data: { chainsHeld: false } });
     await log(tx, actor, { action: 'chain.created', summary: `Created a draft chain for ${chain.team.name}`, entity: ['Chain', chain.id] });
     return chain;
   });
@@ -87,21 +92,23 @@ export async function saveDraft(actor: Actor, id: string, input: { order: string
   });
 }
 
+export async function publishIn(tx: Tx, actor: Actor, id: string) {
+  const chain = await lockChain(tx, id);
+  if (chain.status !== 'DRAFT' && chain.status !== 'SCHEDULED') throw new AppError('This chain is already published.');
+  const { errors } = await checkOrder(tx, chain.teamId, chain.memberOrder);
+  if (errors.length) throw new AppError(errors.join(' '));
+  // Questions are copied, so later edits to the form never change a chain in progress.
+  const { questions } = await getSetting('feedback', tx);
+  const order = chain.memberOrder;
+  await tx.chain.update({ where: { id }, data: { status: 'ACTIVE', publishedAt: new Date(), questions: asJson(questions) } });
+  await tx.chainTurn.createMany({ data: order.map((authorId, position) => ({ chainId: id, position, authorId, recipientId: order[(position + 1) % order.length] })) });
+  await log(tx, actor, { action: 'chain.published', summary: `Published the ${chain.team.name} chain`, entity: ['Chain', id], after: { order: await names(tx, order) } });
+  await advance(tx, id, actor);
+}
+
 export async function publishChain(actor: Actor, id: string) {
   try {
-    await db.$transaction(async (tx) => {
-      const chain = await lockChain(tx, id);
-      if (chain.status !== 'DRAFT' && chain.status !== 'SCHEDULED') throw new AppError('This chain is already published.');
-      const { errors } = await checkOrder(tx, chain.teamId, chain.memberOrder);
-      if (errors.length) throw new AppError(errors.join(' '));
-      // Questions are copied, so later edits to the form never change a chain in progress.
-      const { questions } = await getSetting('feedback', tx);
-      const order = chain.memberOrder;
-      await tx.chain.update({ where: { id }, data: { status: 'ACTIVE', publishedAt: new Date(), questions: asJson(questions) } });
-      await tx.chainTurn.createMany({ data: order.map((authorId, position) => ({ chainId: id, position, authorId, recipientId: order[(position + 1) % order.length] })) });
-      await log(tx, actor, { action: 'chain.published', summary: `Published the ${chain.team.name} chain`, entity: ['Chain', id], after: { order: await names(tx, order) } });
-      await advance(tx, id, actor);
-    });
+    await db.$transaction((tx) => publishIn(tx, actor, id));
   } catch (error) {
     if (isUniqueViolation(error)) throw new AppError('This team already has a running chain.');
     throw error;
@@ -266,6 +273,7 @@ export async function cancelChain(actor: Actor, chainId: string) {
     if (chain.status === 'COMPLETE' || chain.status === 'CANCELLED') throw new AppError('This chain has already finished.');
     await tx.chainTurn.updateMany({ where: { chainId, status: { in: ['OPEN', 'PENDING'] } }, data: { status: 'CANCELLED' } });
     await tx.chain.update({ where: { id: chainId }, data: { status: 'CANCELLED' } });
+    await tx.team.update({ where: { id: chain.teamId }, data: { chainsHeld: true } });
     await log(tx, actor, { action: 'chain.cancelled', summary: `Cancelled the ${chain.team.name} chain. Submitted feedback is kept.`, entity: ['Chain', chainId], before: { status: chain.status } });
   });
 }

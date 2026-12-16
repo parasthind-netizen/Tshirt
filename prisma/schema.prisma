@@ -82,6 +82,8 @@ model Team {
   department   Department    @relation(fields: [departmentId], references: [id])
   departmentId String
   archived     Boolean       @default(false)
+  // Set when an admin cancels this team's chain, so that it does not start again by itself.
+  chainsHeld   Boolean       @default(false)
   createdAt    DateTime      @default(now())
   employees    Employee[]
   chains       Chain[]

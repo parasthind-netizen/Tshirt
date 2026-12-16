@@ -7,6 +7,7 @@ import type { Settings } from '@/lib/settings-schema';
 import { log } from '@/server/activity';
 import { composeMockup } from '@/server/art/mockup';
 import { saveAdmin } from '@/server/auth';
+import { releaseTeam } from '@/server/chain-start';
 import * as chains from '@/server/chains';
 import { encryptSecret } from '@/server/crypto';
 import { db } from '@/server/db';
@@ -98,6 +99,12 @@ export async function reviseChain(id: string, order: string[], expected: string[
 }
 export async function cancelChain(id: string) {
   return asAdmin((actor) => chains.cancelChain(actor, str(id)));
+}
+export async function saveChainStart(input: Settings['chains']) {
+  return asAdmin(async (actor) => void (await updateSetting(actor, 'chains', { auto: input.auto === true, startBy: input.startBy ? str(input.startBy) : null })));
+}
+export async function letTeamStart(teamId: string) {
+  return asAdmin((actor) => releaseTeam(actor, str(teamId)));
 }
 /** Raw feedback opens only for authorised reviewers, and each opening is recorded. */
 export async function openFeedback(turnId: string) {

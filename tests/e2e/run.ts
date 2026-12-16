@@ -173,6 +173,12 @@ try {
   await a.getByRole('link', { name: 'Nishtha Demo' }).waitFor();
   ok((await q('SELECT count(*)::int n FROM "Employee"'))[0].n === 3, 'three clean rows imported; duplicate and outside-domain rows skipped');
 
+  // First the careful way, with an admin setting up the chain. Automatic chains are tested at the end.
+  await a.goto('/admin/chains');
+  await a.getByText('Waiting for Aarav Demo, Meera Demo, and Nishtha Demo to register.').waitFor();
+  await shot(a, '02b-chains-automatic');
+  await a.getByLabel('Start chains automatically').click();
+  await a.getByText('Chains now wait for you to start them.').waitFor();
   const phoneView = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 };
   const people: Record<string, { context: BrowserContext; page: Page }> = {};
   for (const [name, full] of [['aarav', 'Aarav Demo'], ['meera', 'Meera Demo'], ['nishtha', 'Nishtha Demo']]) {
@@ -767,23 +773,24 @@ try {
   await people.aarav.page.goto('/portal');
   ok(people.aarav.page.url().endsWith('/login'), 'a re-enrolled person is signed out');
   ok((await clips()) === 6, 'their recording stays, as they will be back');
+  await a.goto('/admin/chains');
+  await a.getByLabel('Start chains automatically').click();
+  await a.getByText('Chains now start by themselves.').waitFor();
+  await a.getByText('Waiting for Aarav Demo to register.').waitFor();
+  await shot(a, '24b-chains-waiting');
+  await a.waitForTimeout(7000);
+  const running = async () => (await q('SELECT e."fullName" AS name FROM "ChainTurn" t JOIN "Chain" c ON c.id = t."chainId" JOIN "Employee" e ON e.id = t."authorId" WHERE c.status = \'ACTIVE\' ORDER BY 1')).map((r) => r.name).join();
+  ok((await running()) === '', 'with automatic chains on, the team waits for the person who has not registered yet');
+  const secondRound = lastMail();
   await register('aarav', 'Aarav Demo');
   await seated(people.aarav.page);
   ok((await heard(people.aarav.page)) === 1, 'the doll comes out and speaks again, in the same browser tab');
   await people.aarav.page.getByRole('button', { name: 'Enter event' }).click();
   await withDoll(people.aarav.page, false);
-  await people.aarav.page.getByRole('heading', { name: /You’re in/ }).waitFor();
-  ok(true, 'and starts again from an empty home page after registering');
-  await a.goto('/admin/chains');
-  await a.getByText('Teams that need a chain').waitFor();
-  await a.getByRole('button', { name: 'Set up chain' }).click();
-  await a.waitForURL('**/admin/chains/*');
-  await a.getByRole('heading', { name: 'Order' }).waitFor();
-  const second = await a.locator('section[aria-label="Chain order"] li span.font-medium').allTextContents();
-  ok(second.sort().join() === 'Aarav Demo,Devansh Demo', `the new chain has only the people without a shirt (${second.join(', ')})`);
-  const secondRound = lastMail();
-  await a.getByRole('button', { name: 'Publish now' }).click();
-  await a.getByText('Chain published. The first turn is open.').waitFor();
+  await people.aarav.page.getByRole('heading', { name: /You’re in|Your turn/ }).waitFor();
+  ok(true, 'and starts again from the beginning after registering');
+  await until('the chain to start by itself', running);
+  ok((await running()) === 'Aarav Demo,Devansh Demo', 'the chain starts by itself as soon as they register, with only the people who have no shirt');
   const opener = (await q('SELECT e.email FROM "ChainTurn" t JOIN "Employee" e ON e.id = t."authorId" JOIN "Chain" c ON c.id = t."chainId" WHERE t.status = \'OPEN\' AND c.status = \'ACTIVE\''))[0].email;
   const pair = opener === mail('aarav') ? ['aarav', 'kavya'] : ['kavya', 'aarav'];
   await until('the second turn email', () => inbox.some((m) => m.id > secondRound && m.to === opener && /Your turn/.test(m.subject)));

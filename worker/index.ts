@@ -1,3 +1,4 @@
+import { startChains } from '@/server/chain-start';
 import { publishDueChains, remindOpenTurns } from '@/server/chains';
 import { db } from '@/server/db';
 import { generatePendingDesigns, releaseAutomatically } from '@/server/designs';
@@ -47,6 +48,7 @@ console.log('[worker] running: schedules, reminders, email, design drafts and pi
 await requeueExports();
 await Promise.all([
   every(5, 'scheduled chains', publishDueChains),
+  every(5, 'automatic chains', () => startChains()),
   every(15, 'turn reminders', () => remindOpenTurns()),
   every(60, 'selection reminders', () => remindSelections()),
   every(30, 'invitations', () => inviteEmployees()),

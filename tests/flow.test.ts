@@ -689,6 +689,128 @@ describe('pictures of the designs', () => {
   });
 });
 
+describe('chains that start by themselves', () => {
+  let n = 0;
+  /** A team of unregistered people. */
+  const squad = async (...names: string[]) => {
+    const name = `Auto ${++n}`;
+    const team = await db.team.create({ data: { name, nameKey: name.toLowerCase(), department: { connectOrCreate: { where: { nameKey: 'auto' }, create: { name: 'Auto', nameKey: 'auto' } } } } });
+    const add = async (who: string) => (await db.employee.create({ data: { fullName: `${who} Auto`, email: `${who}.${n}@techsarasolutions.com`.toLowerCase(), teamId: team.id, departmentId: team.departmentId } })).id;
+    const ids: string[] = [];
+    for (const who of names) ids.push(await add(who));
+    return { id: team.id, ids, add };
+  };
+  const register = (...ids: string[]) => db.employee.updateMany({ where: { id: { in: ids } }, data: { registeredAt: new Date() } });
+  const chainsOf = (teamId: string) => db.chain.findMany({ where: { teamId }, orderBy: { createdAt: 'asc' }, include: { turns: { orderBy: { position: 'asc' } } } });
+  const finish = async (chainId: string) => {
+    for (;;) {
+      const turn = await db.chainTurn.findFirst({ where: { chainId, status: 'OPEN' }, include: { author: true, recipient: true } });
+      if (!turn) break;
+      await chains.submitFeedback({ id: admin.id!, name: turn.author.fullName, employeeId: turn.authorId }, { turnId: turn.id, recipientId: turn.recipientId, answers: answers(turn.recipient.fullName) });
+    }
+    await designs.generateDesigns(chainId);
+  };
+  const rules = (input: { auto?: boolean; startBy?: string | null }) => updateSetting(admin, 'chains', input);
+  let go: typeof import('@/server/chain-start');
+  beforeAll(async () => void (go = await import('@/server/chain-start')));
+
+  it('wait for the last person, then start once, with everybody', async () => {
+    const team = await squad('Ada', 'Ben', 'Cleo');
+    await register(team.ids[0], team.ids[1]);
+    await go.startChains();
+    expect(await chainsOf(team.id)).toHaveLength(0);
+    await register(team.ids[2]);
+    await Promise.all([go.startChains(), go.startChains(), go.startChains()]);
+    const [chain, ...more] = await chainsOf(team.id);
+    expect(more).toHaveLength(0);
+    expect(chain.status).toBe('ACTIVE');
+    expect([...chain.memberOrder].sort()).toEqual([...team.ids].sort());
+    expect(chain.turns.map((t) => t.status)).toEqual(['OPEN', 'PENDING', 'PENDING']);
+    expect(await db.emailMessage.count({ where: { templateKey: 'turn_opened', employeeId: chain.memberOrder[0] } })).toBe(1);
+    expect(await db.activity.findFirst({ where: { action: 'chain.published', entityId: chain.id } })).toMatchObject({ actorName: 'System' });
+    // Someone new gets a partner once the others are done, and the rest are not asked again.
+    await finish(chain.id);
+    const dev = await team.add('Dev');
+    await go.startChains();
+    expect(await chainsOf(team.id)).toHaveLength(1);
+    await register(dev);
+    await go.startChains();
+    const second = (await chainsOf(team.id))[1];
+    expect(second).toMatchObject({ status: 'ACTIVE' });
+    expect(second.memberOrder).toHaveLength(2);
+    expect(second.memberOrder).toContain(dev);
+    await finish(second.id);
+    await go.startChains();
+    expect(await chainsOf(team.id)).toHaveLength(2);
+    expect(await db.designSet.count({ where: { employeeId: { in: [...team.ids, dev] } } })).toBe(4);
+  });
+  it('start a draft in its saved order when the last person in it registers, but leave a finished draft to the admin', async () => {
+    const team = await squad('Eva', 'Finn', 'Gita');
+    const draft = await chains.createChain(admin, team.id);
+    const order = [team.ids[2], team.ids[0], team.ids[1]];
+    await chains.saveDraft(admin, draft.id, { order, turnDurationMinutes: 90, scheduledAt: null });
+    await go.startChains();
+    expect((await chainsOf(team.id))[0].status).toBe('DRAFT');
+    await register(...team.ids);
+    await go.startChains();
+    expect(await chainsOf(team.id)).toMatchObject([{ id: draft.id, status: 'ACTIVE', memberOrder: order, turnDurationMinutes: 90 }]);
+
+    const ready = await squad('Hari', 'Ila');
+    await register(...ready.ids);
+    const mine = await chains.createChain(admin, ready.id);
+    await go.startChains();
+    expect(await chainsOf(ready.id)).toMatchObject([{ id: mine.id, status: 'DRAFT' }]);
+  });
+  it('stay away from a team whose chain was cancelled, until the admin or a fresh start says otherwise', async () => {
+    const { resetPeople } = await import('@/server/people');
+    const team = await squad('Jai', 'Kim');
+    await register(...team.ids);
+    await go.startChains();
+    await chains.cancelChain(admin, (await chainsOf(team.id))[0].id);
+    await go.startChains();
+    expect((await chainsOf(team.id)).map((c) => c.status)).toEqual(['CANCELLED']);
+    await go.releaseTeam(admin, team.id);
+    await go.startChains();
+    expect((await chainsOf(team.id)).map((c) => c.status)).toEqual(['CANCELLED', 'ACTIVE']);
+    await chains.cancelChain(admin, (await chainsOf(team.id))[1].id);
+    await resetPeople(admin, [team.ids[0]], 'reenroll');
+    await go.startChains();
+    expect(await db.chain.count({ where: { teamId: team.id, status: 'ACTIVE' } })).toBe(0);
+    await register(team.ids[0]);
+    await go.startChains();
+    const running = (await chainsOf(team.id)).filter((c) => c.status === 'ACTIVE');
+    expect(running).toHaveLength(1);
+    expect(running[0].memberOrder).toHaveLength(2);
+  });
+  it('stop waiting on the chosen date, and respect the switch and the dates of the event', async () => {
+    const team = await squad('Lina', 'Moe', 'Nia');
+    await register(team.ids[0], team.ids[1]);
+    const hour = (by: number) => new Date(Date.now() + by * 3_600_000).toISOString();
+    await rules({ startBy: hour(1) });
+    await go.startChains();
+    expect(await chainsOf(team.id)).toHaveLength(0);
+    await rules({ auto: false, startBy: hour(-1) });
+    await go.startChains();
+    expect(await chainsOf(team.id)).toHaveLength(0);
+    await rules({ auto: true });
+    await updateSetting(admin, 'event', { startsAt: hour(2) });
+    await go.startChains();
+    expect(await chainsOf(team.id)).toHaveLength(0);
+    await updateSetting(admin, 'event', { startsAt: null });
+    await go.startChains();
+    const [chain] = await chainsOf(team.id);
+    expect([...chain.memberOrder].sort()).toEqual([team.ids[0], team.ids[1]].sort());
+    // The late one waits for the running chain, then gets a round with a partner.
+    await register(team.ids[2]);
+    await go.startChains();
+    expect(await chainsOf(team.id)).toHaveLength(1);
+    await finish(chain.id);
+    await go.startChains();
+    expect((await chainsOf(team.id))[1].memberOrder).toContain(team.ids[2]);
+    await rules({ startBy: null });
+  });
+});
+
 describe('a worker that stops halfway', () => {
   it('builds an interrupted vendor file once more, and then asks for help', async () => {
     const batch = await db.exportBatch.create({ data: { status: 'BUILDING', startedAt: new Date(), printSpec: {}, createdByName: 'Test Admin' } });

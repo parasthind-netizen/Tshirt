@@ -1,10 +1,17 @@
+import { cache } from 'react';
 import { settingsSchemas, type SettingKey, type Settings } from '@/lib/settings-schema';
 import { diff, log, type Actor } from './activity';
 import { asJson, db, type Db } from './db';
 
-export async function getSetting<K extends SettingKey>(key: K, client: Db = db): Promise<Settings[K]> {
+async function readSetting(key: SettingKey, client: Db) {
   const row = await client.setting.findUnique({ where: { key } });
-  return settingsSchemas[key].parse(row?.value ?? {}) as Settings[K];
+  return settingsSchemas[key].parse(row?.value ?? {});
+}
+/** While one page is drawn, each setting is read once. Everywhere else this reads every time. */
+const onPage = cache((key: SettingKey) => readSetting(key, db));
+
+export async function getSetting<K extends SettingKey>(key: K, client: Db = db): Promise<Settings[K]> {
+  return (await (client === db ? onPage(key) : readSetting(key, client))) as Settings[K];
 }
 
 const LABELS: Record<SettingKey, string> = {

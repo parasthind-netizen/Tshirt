@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import { Live } from '@/components/portal/live';
 import { ShirtSlot } from '@/components/shirt/stage-host';
 import { Notice } from '@/components/ui/bits';
 import { formatWhen } from '@/lib/dates';
@@ -17,7 +16,6 @@ export default async function DesignsPage() {
   if (!s.designs) {
     return (
       <section className="grid items-center gap-8 md:min-h-[calc(100svh-12rem)] md:grid-cols-2">
-        <Live />
         <ShirtSlot view="back" words="On the cutting table" className="h-[42svh] min-h-64 md:order-last md:h-[min(72svh,44rem)]" />
         <div>
           <h1 className={TITLE}>Your designs aren’t ready yet</h1>

@@ -1,9 +1,31 @@
 import { sheetSize } from './art/render';
+import { formatWhen } from '@/lib/dates';
+import { nameList, planStart, startRules, startView } from './chain-start';
 import { parseQuestions } from './chains';
 import { db } from './db';
 import { selectionWindow } from './orders';
 import { getSetting } from './settings';
 import { readAsset } from './storage';
+
+/** Before someone's chain starts: who in their team has registered, and what the team is waiting for. */
+async function gathering(employeeId: string, teamId: string, timezone: string) {
+  const [team, rules] = await Promise.all([db.team.findUniqueOrThrow({ where: { id: teamId }, select: startView }), startRules()]);
+  const { state } = planStart(team, rules.startBy);
+  const rank = (p: (typeof team.employees)[number]) => (p.id === employeeId ? 0 : p.registeredAt ? 1 : 2);
+  const people = [...team.employees].sort((a, b) => rank(a) - rank(b)).map((p) => ({ id: p.id, name: p.fullName, registered: !!p.registeredAt }));
+  const missing = people.filter((p) => !p.registered).map((p) => p.name);
+  const here = people.length - missing.length;
+  const mail = 'We’ll email you when it’s your turn.';
+  const say = (lead: string, body: string, words: string | null = null) => ({ team: team.name, people, lead, body: `${body} ${mail}`, words });
+  if (people.length < 2) return say(`${team.name} is your team.`, 'You’re the first one here. The feedback chain starts when your teammates have joined too.');
+  if (state === 'busy') return say(`${team.name} is your team.`, 'Your team’s feedback chain is already under way. Your own round comes after it.');
+  if (missing.length && state !== 'ready') {
+    const latest = rules.auto && rules.startBy && new Date(rules.startBy) > new Date() ? `, or ${formatWhen(rules.startBy, timezone)} at the latest` : '';
+    return say(`Waiting for ${nameList(missing)} to register.`, `You’re done. ${here} of ${people.length} in ${team.name} ${here === 1 ? 'has' : 'have'} registered. The feedback chain starts once everyone has${latest}.`, missing.length === 1 ? `Waiting for ${missing[0].split(' ')[0]}` : `Waiting for ${missing.length} more`);
+  }
+  const soon = !rules.auto || state !== 'ready' || rules.when === 'after' ? 'The event team starts the feedback chain soon.' : rules.when === 'before' ? `The feedback chain starts ${formatWhen(rules.startsAt, timezone)}.` : 'The feedback chain starts in a moment.';
+  return say(missing.length ? `${team.name} is ready to start.` : `Everyone in ${team.name} has registered.`, soon, 'Nearly there');
+}
 
 /** Everything the portal shows, scoped to one employee. Never includes feedback written about them. */
 export async function portalState(employeeId: string) {
@@ -26,6 +48,7 @@ export async function portalState(employeeId: string) {
   const order = employee.order;
   return {
     event, employee, order, current: order?.revisions[0] ?? null,
+    gathering: !turn && employee.team ? await gathering(employeeId, employee.team.id, event.timezone) : null,
     turn: turn && { ...turn, questions: parseQuestions(turn.chain.questions) },
     designs: released ? released.designs.filter((d) => d.approvedRevision).map((d) => ({ slot: d.slot, revisionId: d.approvedRevision!.id })) : null,
     window: selectionWindow({ deadline: event.selectionDeadline, reopened: released?.selectionReopened ?? false, status: order?.status }),

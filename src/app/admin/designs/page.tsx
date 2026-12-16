@@ -1,7 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { AutoRelease, ReleaseAll } from '@/components/admin/release-all';
-import { Live } from '@/components/portal/live';
 import { Empty, PageHead, Pill } from '@/components/ui/bits';
 import { db } from '@/server/db';
 import { parseIssues } from '@/server/designs';
@@ -24,7 +23,6 @@ export default async function Designs() {
   const approved = sets.filter((s) => s.status === 'APPROVED').length;
   return (
     <>
-      <Live />
       <PageHead title="Designs" actions={!auto && approved > 0 && <ReleaseAll count={approved} />}>Each person gets three, made from the feedback they received, and picks one to print.</PageHead>
       <AutoRelease on={auto} waiting={sets.filter((s) => s.status !== 'RELEASED').length} />
       {view.length ? (

@@ -4,8 +4,8 @@ import type { CSSProperties } from 'react';
 export type OrbitTurn = { id: string; authorId: string; name: string; status: 'PENDING' | 'OPEN' | 'SUBMITTED' };
 const initials = (name: string) => name.split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
 
-/** The chain as a ring of people seen at an angle. It swings round on scroll until whoever is writing stands in front. */
-export function Orbit({ turns, me }: { turns: OrbitTurn[]; me: string }) {
+/** The chain as a ring of people seen at an angle. It swings round on scroll until whoever is writing stands in front. `captions` are for a part of them and for all. */
+export function Orbit({ turns, me, captions = ['have written', 'circle complete'] }: { turns: OrbitTurn[]; me: string; captions?: [string, string] }) {
   const n = turns.length;
   const writing = turns.findIndex((t) => t.status === 'OPEN');
   const front = writing >= 0 ? writing : Math.max(0, turns.findIndex((t) => t.authorId === me));
@@ -40,7 +40,7 @@ export function Orbit({ turns, me }: { turns: OrbitTurn[]; me: string }) {
       </svg>
       <div className="absolute inset-0 grid place-content-center text-center">
         <p className="poster text-[clamp(2.6rem,11cqw,5.5rem)]">{done}/{n}</p>
-        <p className="text-[clamp(0.85rem,2.4cqw,1.05rem)] text-muted">{done === n ? 'circle complete' : 'have written'}</p>
+        <p className="text-[clamp(0.85rem,2.4cqw,1.05rem)] text-muted">{captions[done === n ? 1 : 0]}</p>
       </div>
       {turns.map((t, i) => (
         <div key={t.id} className="orbit-node" style={{ '--a': `${angle(i)}deg`, width: `${size}cqw` } as CSSProperties}>

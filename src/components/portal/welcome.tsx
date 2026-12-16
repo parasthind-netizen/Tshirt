@@ -7,6 +7,7 @@ import { firstWord, greetingLines } from '@/lib/greeting';
 import { Doll } from './doll';
 import { House } from './house';
 import { useMusic } from './music';
+import { hasEntered, rememberEntered } from './entered';
 import { allowSound, useVoice } from './voice';
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -14,28 +15,30 @@ const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 type Props = { logo: string | null; nameWithLogo: boolean; company: string; title: string; heading: string; body: string; greeting: string; voice: string | null; name: string };
 /**
- * The doll's entrance: her house waits with its door shut until everything has loaded, she comes out, runs to the
- * middle, speaks, then runs to her place on the left while the page behind comes into focus.
+ * The doll's entrance: her house waits with its door shut until everything has loaded and somebody knocks. She comes out,
+ * runs to the middle, speaks, then runs to her place on the left while the page behind comes into focus.
  */
 type Act = 'load' | 'knock' | 'door' | 'run' | 'speak' | 'aside' | 'done';
 
 /**
- * Opening moment, every time the site is opened or reloaded. The page waits behind it; when it closes, the shirt flies to its place on the page.
+ * Opening moment after signing in, also after a reload, until somebody enters the event. The page waits behind it; when it closes, the shirt flies to its place on the page.
  * Its button is also the interaction browsers need before music may play.
  */
-export function Welcome({ logo, nameWithLogo, company, title, heading, body, greeting, voice, name }: Props) {
+export function Welcome({ logo, nameWithLogo, company, title, heading, body, greeting, voice: current, name }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const actor = useRef<HTMLDivElement>(null);
   const place = useRef<HTMLDivElement>(null);
   const door = useRef<SVGPathElement>(null);
   const knocked = useRef<() => void>(() => {});
   const tapped = useRef(false);
-  const entered = useRef(false);
+  const left = useRef(false);
+  // The page may update itself while she speaks. She keeps the recording she began with.
+  const [voice] = useState(current);
   const [show, setShow] = useState(false);
   const [act, setAct] = useState<Act>('load');
   const [caption, setCaption] = useState(false);
   const { start, available } = useMusic();
-  const { face, speaking, loaded, speak, stop } = useVoice(voice);
+  const { face, speaking, loaded, speak, stop } = useVoice(show ? voice : null);
   const hello = greetingLines(greeting, { first_name: name, company_name: firstWord(company), event_title: title });
   const words = hello.join(' ');
   const hasDoll = hello.length > 0;
@@ -47,7 +50,7 @@ export function Welcome({ logo, nameWithLogo, company, title, heading, body, gre
 
   // Before paint, so the page never flashes first.
   useLayoutEffect(() => {
-    setShow(true);
+    setShow(!hasEntered());
   }, []);
   useLayoutEffect(() => {
     if (!show) return;
@@ -115,15 +118,18 @@ export function Welcome({ logo, nameWithLogo, company, title, heading, body, gre
         if (!gone) await greet();
         return;
       }
-      await Promise.all([everything(), wait(900)]);
+      let set = false;
+      const ready = Promise.all([everything(), wait(900)]).then(() => void (set = true));
+      // On a slow connection people can knock already, and she comes once the rest is there.
+      await Promise.race([ready, wait(6000)]);
       if (gone) return;
-      // After signing in she may speak at once. After a reload most browsers forbid sound until a tap, so people knock.
-      if (now.current.voice && !(await allowSound())) {
-        if (gone) return;
-        setAct('knock');
-        await new Promise<void>((resolve) => (knocked.current = resolve));
-        if (gone) return;
-      }
+      // Browsers allow sound only after a tap. The knock is that tap, so she is always heard.
+      setAct('knock');
+      await new Promise<void>((resolve) => (knocked.current = resolve));
+      if (gone) return;
+      if (!set) setAct('load');
+      await ready;
+      if (gone) return;
       setAct('door');
       await wait(650);
       if (gone) return;
@@ -173,8 +179,9 @@ export function Welcome({ logo, nameWithLogo, company, title, heading, body, gre
   }, [show, open]);
 
   const enter = (withMusic: boolean) => {
-    if (entered.current) return;
-    entered.current = true;
+    if (left.current) return;
+    left.current = true;
+    rememberEntered();
     stop();
     if (withMusic) start();
     ref.current?.close();
@@ -184,7 +191,7 @@ export function Welcome({ logo, nameWithLogo, company, title, heading, body, gre
   const knock = () => {
     if (act !== 'knock' || tapped.current) return;
     tapped.current = true;
-    void allowSound().then(() => knocked.current());
+    void Promise.race([allowSound(), wait(1500)]).then(() => knocked.current());
   };
   if (!show) return null;
   const pose = act === 'run' ? 'run' : act === 'aside' ? 'left' : act === 'done' ? 'happy' : undefined;
@@ -217,6 +224,7 @@ export function Welcome({ logo, nameWithLogo, company, title, heading, body, gre
             <div className="doll-scene">
               <div className="doll-path" aria-hidden />
               <House door={door} />
+              {act === 'load' && <p role="status" className="absolute left-1/2 top-[calc(55svh+2.75rem)] -translate-x-1/2 whitespace-nowrap text-[1.05rem] text-muted">Getting ready…</p>}
               {act === 'knock' && <button type="button" autoFocus className="btn btn-primary btn-hero pulse-ring pointer-events-auto absolute left-1/2 top-[calc(55svh+2rem)] -translate-x-1/2">Knock on the door</button>}
             </div>
             {caption && <p className="doll-caption rise" aria-hidden>{words}</p>}

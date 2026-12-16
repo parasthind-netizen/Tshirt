@@ -111,6 +111,7 @@ const enter = async (page: Page) => {
   await page.locator('dialog.welcome').waitFor({ state: 'detached' });
 };
 const withDoll = (page: Page, on = true) => page.evaluate((v) => (v ? sessionStorage.setItem('test-doll', '1') : sessionStorage.removeItem('test-doll')), on);
+const knock = (page: Page) => page.getByRole('button', { name: 'Knock on the door' }).click({ timeout: 60_000 });
 const seated = (page: Page) => page.locator("dialog.welcome[data-act='done']").waitFor({ timeout: 60_000 });
 const loaded = (page: Page, selector: string, count: number) =>
   until(`${count} images in ${selector}`, () => page.locator(selector).evaluateAll((all, n) => all.length === n && all.every((i) => (i as HTMLImageElement).naturalWidth > 0), count));
@@ -198,23 +199,46 @@ try {
     await p.page.waitForURL('**/portal');
     if (name === 'aarav') {
       const act = (a: string) => p.page.locator(`dialog.welcome[data-act='${a}']`).waitFor({ timeout: 60_000 });
-      await act('door');
+      await act('knock');
       await shot(p.page, '04a-doll-house-mobile', false);
+      await knock(p.page);
+      await act('door');
       await act('speak');
       await p.page.waitForTimeout(1500);
       await shot(p.page, '04b-doll-middle-mobile', false);
       await seated(p.page);
       await p.page.waitForTimeout(2600);
       await shot(p.page, '04-welcome-mobile', false);
-      ok((await acts(p.page)) === 'load door run speak aside done', 'after signing in, the doll comes out, runs up, speaks and steps aside by herself');
+      ok((await acts(p.page)) === 'load knock door run speak aside done', 'after signing in there is a door to knock on, and the doll comes out, runs up, speaks and steps aside');
       ok((await p.page.locator('#welcome-words').innerText()).replace(/\s+/g, ' ').startsWith('Hey! Welcome Aarav to Techsara Feedback Chain & T-Shirt Reveal Event.'), 'the doll greets people by name');
       const button = (await p.page.getByRole('button', { name: 'Enter event' }).boundingBox())!;
       ok(button.y + button.height <= p.page.viewportSize()!.height, 'the enter button is in view on a phone without scrolling');
     }
     await withDoll(p.page, false);
     await enter(p.page);
+    if (name === 'aarav') {
+      await p.page.locator('main').getByText('Waiting for Meera Demo and Nishtha Demo to register.').waitFor();
+      const circle = p.page.getByRole('list', { name: 'Who has registered in Sakshi Team' });
+      ok((await circle.innerText()).replace(/\s+/g, ' ') === 'You Registered Meera Demo Not registered yet Nishtha Demo Not registered yet', 'the first to register sees that they are done, and who the team is waiting for');
+      await p.page.waitForTimeout(1200);
+      await shot(p.page, '04d-waiting-mobile', false);
+      await circle.scrollIntoViewIfNeeded();
+      await p.page.waitForTimeout(1200);
+      await shot(p.page, '04e-waiting-circle-mobile', false);
+      const wide = await person({ storageState: await p.context.storageState() });
+      await wide.page.goto('/portal');
+      await wide.page.locator('main').getByText('Waiting for Meera Demo and Nishtha Demo to register.').waitFor();
+      await wide.page.waitForTimeout(1500);
+      await shot(wide.page, '04f-waiting-desktop', false);
+      await wide.page.getByRole('list', { name: 'Who has registered in Sakshi Team' }).scrollIntoViewIfNeeded();
+      await wide.page.waitForTimeout(1500);
+      await shot(wide.page, '04g-waiting-circle-desktop', false);
+      await wide.context.close();
+    }
   }
   ok((await q('SELECT count(*)::int n FROM "Employee" WHERE "registeredAt" IS NOT NULL'))[0].n === 3, 'all three registered by email code');
+  await people.aarav.page.locator('main').getByText('Everyone in Sakshi Team has registered.').waitFor({ timeout: 6000 });
+  ok((await people.aarav.page.getByRole('list', { name: 'Who has registered in Sakshi Team' }).innerText()).match(/Registered/g)!.length === 3, 'the first one saw the others arrive without touching the page');
   const late0 = await person();
   await late0.page.goto('/login');
   await late0.page.getByRole('button', { name: 'Email me a code' }).waitFor();
@@ -285,8 +309,22 @@ try {
     await page.getByRole('button', { name: 'Submit feedback' }).dblclick();
     await page.getByRole('heading', { name: /Your feedback for/ }).waitFor();
   };
+  await people.meera.page.goto('/portal/feedback');
+  await people.meera.page.getByText('Aarav Demo is writing now').waitFor();
+  await people.nishtha.page.goto('/portal');
   await write('aarav', 'Generous teacher', 'Stayed late to walk two new joiners through the deployment process.', 'Explains it until it clicks');
   ok((await statuses()) === 'SUBMITTED,OPEN,PENDING', 'a double-clicked submit advanced exactly one turn');
+  await people.meera.page.getByLabel(/one strength/).waitFor({ timeout: 6000 });
+  ok(true, 'the next person’s open page turns into the form by itself, within seconds');
+  await people.nishtha.page.locator('main').getByText('Meera Demo is writing now').first().waitFor({ timeout: 6000 });
+  ok(true, 'and the rest of the team sees who is writing now');
+  await people.meera.page.getByLabel(/one strength/).fill('Half a thought');
+  let fetched = 0;
+  people.meera.page.on('response', (r) => r.url().includes('/portal/feedback?_rsc') && fetched++);
+  await q(`INSERT INTO "Activity" ("actorName", action, summary, "entityType", "entityId") SELECT 'Test', 'chain.revised', 'Test', 'Chain', id FROM "Chain"`);
+  await until('the page to update', () => fetched > 0);
+  await people.meera.page.waitForTimeout(800);
+  ok((await people.meera.page.getByLabel(/one strength/).inputValue()) === 'Half a thought', 'an update leaves what someone is typing alone');
   await people.meera.page.goto('/portal');
   await people.meera.page.getByRole('heading', { name: /your turn/i }).waitFor();
   await shot(people.meera.page, '08-home-mobile');
@@ -490,8 +528,7 @@ try {
     // The test tool's own scripts count as clicks, so only a real one may.
     await hello.context.addInitScript({ content: "let tapped = false; addEventListener('pointerdown', () => (tapped = true), true); const play = HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play = function () { return tapped ? play.call(this) : Promise.reject(new DOMException('', 'NotAllowedError')); }; sessionStorage.setItem('test-doll', '1');" });
     await hello.page.goto('/portal');
-    // Opened without a click before it, so the browser allows no sound until she is fetched.
-    await hello.page.getByRole('button', { name: 'Knock on the door' }).click({ timeout: 60_000 });
+    await knock(hello.page);
     await hello.page.locator("dialog.welcome[data-act='speak']").waitFor({ timeout: 60_000 });
     await hello.page.waitForTimeout(900);
     const middle = await hello.page.locator('.doll').evaluate((el) => {
@@ -511,12 +548,13 @@ try {
     ok(fit.over <= 0 && fit.logo && fit.left && fit.button, `then logo, company name and button are clear, with her on the left, at ${width} × ${height}`);
     await hello.context.close();
   }));
-  // Nishtha muted the music earlier. The doll is never muted.
-  const again = await person({ storageState: session });
+  // Nishtha muted the music earlier, which never mutes the doll. She has also entered the event, which these visitors have not.
+  const arriving = { ...session, origins: session.origins.map((o) => ({ ...o, localStorage: o.localStorage.filter((x) => x.name !== 'techsara-entered') })) };
+  const again = await person({ storageState: arriving });
   await again.context.addInitScript({ content: "sessionStorage.setItem('test-doll', '1')" });
   for (const time of ['opening the site', 'a refresh']) {
     await again.page.goto('/portal');
-    await Promise.race([again.page.getByRole('button', { name: 'Knock on the door' }).click({ timeout: 60_000 }).catch(() => {}), again.page.locator("dialog.welcome[data-act='speak']").waitFor({ timeout: 60_000 })]);
+    await knock(again.page);
     await seated(again.page);
     ok((await heard(again.page)) === 1, `she comes out and is heard after ${time}, even with the music muted`);
   }
@@ -526,19 +564,25 @@ try {
   ok(true, 'a tap on her plays it again');
   await again.page.getByRole('button', { name: 'Enter event' }).click();
   await again.page.locator('dialog.welcome').waitFor({ state: 'detached' });
+  for (const path of ['/portal', '/portal/designs']) {
+    await again.page.goto(path);
+    await again.page.locator('.portal-shell h1').first().waitFor();
+    await again.page.waitForTimeout(1500);
+    ok((await acts(again.page)) === '' && (await again.page.locator('.portal-shell').isVisible()), `after entering the event, a refresh of ${path} goes straight to the page`);
+  }
   await again.context.close();
-  const lost = await person({ storageState: session });
+  const lost = await person({ storageState: arriving });
   await lost.context.addInitScript({ content: "sessionStorage.setItem('test-doll', '1')" });
   await lost.page.route('**/api/greeting*', (route) => route.fulfill({ status: 404 }));
   await lost.page.goto('/portal');
-  await Promise.race([lost.page.getByRole('button', { name: 'Knock on the door' }).click({ timeout: 60_000 }).catch(() => {}), lost.page.locator('.doll-caption').waitFor({ timeout: 60_000 })]);
+  await knock(lost.page);
   await lost.page.locator('.doll-caption').waitFor({ timeout: 60_000 });
   await shot(lost.page, '15c-doll-caption', false);
   ok((await lost.page.locator('.doll-caption').innerText()).includes('Welcome Nishtha'), 'if her recording cannot be fetched, her words are shown instead');
   await lost.context.close();
   // The missing recording was this test's own doing.
   problems.splice(0, problems.length, ...problems.filter((p) => !/\/portal: Failed to load resource.*404/.test(p)));
-  const still = await person({ ...phoneView, storageState: session, reducedMotion: 'reduce' });
+  const still = await person({ ...phoneView, storageState: arriving, reducedMotion: 'reduce' });
   await still.page.goto('/portal/reveal');
   await enter(still.page);
   await loaded(still.page, '[data-phase=static] img', 2);
@@ -547,7 +591,7 @@ try {
   await shot(still.page, '16-reveal-static-mobile');
   ok((await still.page.locator('canvas').count()) === 0, 'reduced motion shows the flat front and back');
   await still.context.close();
-  const broken = await (await browser.newContext({ baseURL: BASE, storageState: session })).newPage();
+  const broken = await (await browser.newContext({ baseURL: BASE, storageState: arriving })).newPage();
   await broken.addInitScript({ content: VOICE });
   await broken.addInitScript({ content: VOICE });
   await broken.route('**/models/shirt.bin', (r) => r.abort());
@@ -718,8 +762,9 @@ try {
   await voices(6, 'the new person');
   ok(true, 'adding an employee is enough for their greeting to be recorded');
   await register('kavya', 'Kavya Demo');
+  await knock(people.kavya.page);
   await seated(people.kavya.page);
-  ok((await heard(people.kavya.page)) === 1 && (await acts(people.kavya.page)) === 'load door run speak aside done', 'a new person is greeted aloud right after registering, without another tap');
+  ok((await heard(people.kavya.page)) === 1 && (await acts(people.kavya.page)) === 'load knock door run speak aside done', 'a new person knocks and is greeted aloud right after registering');
   await withDoll(people.kavya.page, false);
   await enter(people.kavya.page);
 
@@ -732,6 +777,7 @@ try {
   await register('kavya', 'Devansh Demo');
   await voices(6, 'the name typed at registration, and the old one gone');
   ok((await q('SELECT "fullName" n FROM "Employee" WHERE email = $1', [mail('kavya')]))[0].n === 'Devansh Demo', 'a name typed at registration is recorded, and the old recording is removed');
+  await knock(people.kavya.page);
   await seated(people.kavya.page);
   await withDoll(people.kavya.page, false);
   await enter(people.kavya.page);
@@ -765,6 +811,7 @@ try {
   await tab.getByLabel('6-digit code').fill(await codeTo(mail('kavya'), signIn));
   await tab.getByRole('button', { name: 'Continue' }).click();
   await tab.waitForURL('**/portal');
+  await knock(tab);
   await seated(tab);
   ok((await heard(tab)) === 1, 'they sign in again, and the doll greets them aloud');
   await withDoll(tab, false);
@@ -793,6 +840,7 @@ try {
   ok((await running()) === '', 'with automatic chains on, the team waits for the person who has not registered yet');
   const secondRound = lastMail();
   await register('aarav', 'Aarav Demo');
+  await knock(people.aarav.page);
   await seated(people.aarav.page);
   ok((await heard(people.aarav.page)) === 1, 'the doll comes out and speaks again, in the same browser tab');
   await people.aarav.page.getByRole('button', { name: 'Enter event' }).click();
@@ -801,6 +849,8 @@ try {
   ok(true, 'and starts again from the beginning after registering');
   await until('the chain to start by itself', running);
   ok((await running()) === 'Aarav Demo,Devansh Demo', 'the chain starts by itself as soon as they register, with only the people who have no shirt');
+  await a.getByText('Active', { exact: true }).waitFor({ timeout: 10_000 });
+  ok(a.url().endsWith('/admin/chains'), 'and the admin’s open page shows it without a reload');
   const opener = (await q('SELECT e.email FROM "ChainTurn" t JOIN "Employee" e ON e.id = t."authorId" JOIN "Chain" c ON c.id = t."chainId" WHERE t.status = \'OPEN\' AND c.status = \'ACTIVE\''))[0].email;
   const pair = opener === mail('aarav') ? ['aarav', 'kavya'] : ['kavya', 'aarav'];
   await until('the second turn email', () => inbox.some((m) => m.id > secondRound && m.to === opener && /Your turn/.test(m.subject)));

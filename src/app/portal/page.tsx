@@ -2,7 +2,6 @@ import { ArrowDown, ArrowRight, Check } from 'lucide-react';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { Countdown } from '@/components/portal/countdown';
-import { Live } from '@/components/portal/live';
 import { Orbit } from '@/components/portal/orbit';
 import { ShirtSlot } from '@/components/shirt/stage-host';
 import { formatWhen } from '@/lib/dates';
@@ -46,7 +45,8 @@ function hero(s: PortalState, first: string): Hero {
     };
   }
   if (s.employee.teamRequests.length) return { title: 'You’re in', lead: 'Your team is being confirmed.', words: `Welcome ${first}`, body: `The event team is reviewing your request to join “${s.employee.teamRequests[0].requestedName}”.` };
-  return { title: 'You’re in', lead: s.employee.team ? `${s.employee.team.name} is your team.` : 'You’re registered.', words: `Welcome ${first}`, body: 'Your feedback chain hasn’t started yet. We’ll email you when it’s your turn.' };
+  if (s.gathering) return { title: 'You’re in', lead: s.gathering.lead, words: s.gathering.words ?? `Welcome ${first}`, body: s.gathering.body };
+  return { title: 'You’re in', lead: 'You’re registered.', words: `Welcome ${first}`, body: 'Your feedback chain hasn’t started yet. We’ll email you when it’s your turn.' };
 }
 
 /** Until they choose, show designs on a light shirt, which stands out best here. */
@@ -83,7 +83,6 @@ export default async function PortalHome() {
 
   return (
     <>
-      <Live />
       <section className="grid items-center gap-x-8 md:min-h-[calc(100svh-12rem)] md:grid-cols-[1.02fr_1fr]">
         <ShirtSlot {...shirt} words={words} flat={mine?.mockups.front} className="h-[42svh] min-h-52 md:order-last md:h-[min(74svh,48rem)]" />
         <div className="drift relative">
@@ -116,6 +115,24 @@ export default async function PortalHome() {
             </ol>
           </div>
           <Orbit me={user.employeeId} turns={s.turn.chain.turns.map((t) => ({ id: t.id, authorId: t.authorId, name: t.author.fullName, status: t.status as 'PENDING' | 'OPEN' | 'SUBMITTED' }))} />
+        </section>
+      )}
+
+      {s.gathering && s.gathering.people.length > 1 && (
+        <section className="mt-24 grid items-center gap-x-12 gap-y-10 md:mt-40 lg:grid-cols-[1.25fr_1fr]" aria-labelledby="team-title">
+          <div className="lg:order-last">
+            <h2 id="team-title" className="poster !text-[clamp(2.9rem,1.6rem+4.4vw,5.25rem)] !font-normal">{s.gathering.team}</h2>
+            <p className="mt-3 max-w-md text-muted">This is your circle. Everyone in it will write to one teammate and hear from another.</p>
+            <ol className="mt-6" aria-label={`Who has registered in ${s.gathering.team}`}>
+              {s.gathering.people.map((p) => (
+                <li key={p.id} className="flex items-center justify-between gap-4 border-t border-line py-3.5">
+                  <span className="min-w-0 font-bold">{p.id === user.employeeId ? 'You' : p.name}</span>
+                  <span className={`flex shrink-0 items-center gap-1.5 text-[0.95rem] font-semibold ${p.registered ? 'text-ok' : 'text-muted'}`}>{p.registered && <Check className="size-4" strokeWidth={3} aria-hidden />}{p.registered ? 'Registered' : 'Not registered yet'}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+          <Orbit me={user.employeeId} turns={s.gathering.people.map((p) => ({ id: p.id, authorId: p.id, name: p.name, status: p.registered ? 'SUBMITTED' : 'PENDING' }))} captions={['have registered', 'everyone is here']} />
         </section>
       )}
 

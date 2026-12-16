@@ -2,6 +2,7 @@ import { Activity, CalendarCog, LayoutDashboard, Link2, Mail, Music, Package, Pa
 import type { ReactNode } from 'react';
 import { Brand } from '@/components/brand';
 import { NavLink } from '@/components/nav-link';
+import { Live } from '@/components/portal/live';
 import { SignOut } from '@/components/sign-out';
 import { requireAdmin } from '@/server/session';
 import { getSetting } from '@/server/settings';
@@ -17,6 +18,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   const [{ portalLogoId, nameWithLogo }, { companyName }] = await Promise.all([getSetting('branding'), getSetting('event')]);
   return (
     <div className="mx-auto max-w-[100rem] lg:grid lg:grid-cols-[16.5rem_minmax(0,1fr)]">
+      <Live admin />
       <a href="#main" className="btn btn-primary sr-only !absolute left-4 top-4 z-50 focus:not-sr-only">Skip to content</a>
       <aside className="px-4 pt-4 lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:py-5 lg:pr-0">
         <div className="glass flex min-h-0 flex-col p-3 lg:flex-1">

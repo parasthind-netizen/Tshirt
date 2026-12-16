@@ -2,7 +2,6 @@ import { ArrowRight } from 'lucide-react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Timeline } from '@/components/admin/timeline';
-import { Live } from '@/components/portal/live';
 import { Notice, PageHead } from '@/components/ui/bits';
 import { duration, formatWhen } from '@/lib/dates';
 import { setupCodeOpen } from '@/server/auth';
@@ -46,7 +45,6 @@ export default async function Overview() {
   ].filter(Boolean) as [string, string, string][];
   return (
     <>
-      <Live seconds={30} />
       <PageHead title="Overview">{event.title}.{event.selectionDeadline && ` Selections close ${formatWhen(event.selectionDeadline, event.timezone)}.`}</PageHead>
       {mode === 'catcher' && <div className="mb-6"><Notice tone="accent" title="Test mode: no real email leaves this server"><p className="text-muted">Messages go to the local mail catcher because MAIL_CATCHER_URL is set.</p></Notice></div>}
       <ul className="glass grid divide-line max-sm:divide-y sm:grid-cols-2 lg:grid-cols-5 lg:divide-x">

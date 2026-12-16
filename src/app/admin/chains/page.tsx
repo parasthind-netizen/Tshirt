@@ -1,10 +1,9 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ChainStart, LetTeamStart, StartChain } from '@/components/admin/chain-actions';
-import { Live } from '@/components/portal/live';
 import { Empty, PageHead, Pill } from '@/components/ui/bits';
 import { duration, formatWhen } from '@/lib/dates';
-import { planStart, startRules, startView } from '@/server/chain-start';
+import { nameList, planStart, startRules, startView } from '@/server/chain-start';
 import { db } from '@/server/db';
 import { requireAdmin } from '@/server/session';
 import { getSetting } from '@/server/settings';
@@ -22,14 +21,12 @@ export default async function Chains() {
   ]);
   const now = new Date();
   const plans = new Map(all.map((t) => [t.id, planStart(t, rules.startBy, now)]));
-  const list = new Intl.ListFormat('en');
-  const people = (names: string[]) => list.format(names.length > 4 ? [...names.slice(0, 3), `${names.length - 3} more`] : names);
   /** What the team is waiting for, in words. */
   const next = (id: string) => {
     const plan = plans.get(id);
     if (!rules.auto || !plan) return null;
     if (plan.state === 'held') return 'Its chain was cancelled, so it does not start by itself.';
-    if (plan.state === 'waiting') return `Waiting for ${people(plan.names)} to register.`;
+    if (plan.state === 'waiting') return `Waiting for ${nameList(plan.names)} to register.`;
     if (plan.state === 'yours') return 'Everyone was registered when this draft was made, so it waits for you to publish it.';
     if (plan.state === 'ready') return rules.when === 'before' ? `Everyone is ready. Starts ${formatWhen(rules.startsAt, timezone)}.` : rules.when === 'after' ? null : 'Starts in a few seconds.';
     return null;
@@ -38,7 +35,6 @@ export default async function Chains() {
   const sorted = [...chains].sort((a, b) => Number(!!late(b)) - Number(!!late(a)) || ORDER[a.status] - ORDER[b.status]);
   return (
     <>
-      <Live />
       <PageHead title="Feedback Chains">Everyone writes to one teammate and hears from another. One turn is open at a time in each team.</PageHead>
       <ChainStart
         key={rules.startBy ?? ''} on={rules.auto} startBy={rules.startBy} tz={timezone} ready={[...plans.values()].filter((p) => p.state === 'ready').length}

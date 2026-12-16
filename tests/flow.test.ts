@@ -776,6 +776,31 @@ describe('chains that start by themselves', () => {
     expect(await chainsOf(team.id)).toHaveLength(2);
     expect(await db.designSet.count({ where: { employeeId: { in: [...team.ids, dev] } } })).toBe(4);
   });
+  it('show those who wait who is still missing, and that they are done themselves', async () => {
+    const { portalState } = await import('@/server/portal');
+    const team = await squad('Olga', 'Pia', 'Qadir');
+    const seen = async (id: string) => (await portalState(id)).gathering!;
+    await register(team.ids[0]);
+    expect(await seen(team.ids[0])).toMatchObject({ lead: 'Waiting for Pia Auto and Qadir Auto to register.', words: 'Waiting for 2 more', people: [{ id: team.ids[0], registered: true }, { registered: false }, { registered: false }] });
+    expect((await seen(team.ids[0])).body).toMatch(/You’re done. 1 of 3 in Auto \d+ has registered/);
+    const solo = await squad('Uma');
+    await register(solo.ids[0]);
+    expect((await seen(solo.ids[0])).body).toMatch(/first one here/);
+    await register(team.ids[2]);
+    await rules({ startBy: new Date(Date.now() + 86_400_000).toISOString() });
+    expect((await seen(team.ids[2])).lead).toBe('Waiting for Pia Auto to register.');
+    expect((await seen(team.ids[2])).body).toMatch(/at the latest/);
+    await rules({ startBy: null, auto: false });
+    await register(team.ids[1]);
+    expect((await seen(team.ids[1])).body).toMatch(/event team starts/);
+    await rules({ auto: true });
+    expect(await seen(team.ids[1])).toMatchObject({ lead: expect.stringMatching(/^Everyone in/), body: expect.stringMatching(/in a moment/) });
+    await go.startChains();
+    expect((await portalState(team.ids[1])).gathering).toBeNull();
+    const late = await team.add('Rhea');
+    await register(late);
+    expect((await seen(late)).body).toMatch(/already under way/);
+  });
   it('start a draft in its saved order when the last person in it registers, but leave a finished draft to the admin', async () => {
     const team = await squad('Eva', 'Finn', 'Gita');
     const draft = await chains.createChain(admin, team.id);
@@ -840,6 +865,58 @@ describe('chains that start by themselves', () => {
     await go.startChains();
     expect((await chainsOf(team.id))[1].memberOrder).toContain(team.ids[2]);
     await rules({ startBy: null });
+  });
+});
+
+describe('open pages', () => {
+  it('hear at once about what concerns them, and never what it was', async () => {
+    const { liveStream } = await import('@/server/live');
+    const { log } = await import('@/server/activity');
+    const department = await db.department.create({ data: { name: 'Live', nameKey: 'live' } });
+    const [mine, other] = await Promise.all(['One', 'Two'].map((n) => db.team.create({ data: { name: `Live ${n}`, nameKey: `live ${n.toLowerCase()}`, departmentId: department.id } })));
+    const person = (name: string, teamId: string) => db.employee.create({ data: { fullName: `${name} Live`, email: `${name}.live@techsarasolutions.com`.toLowerCase(), teamId } });
+    const [me, mate, stranger] = [await person('Mia', mine.id), await person('Max', mine.id), await person('Sam', other.id)];
+    const closing = new AbortController();
+    const open = (viewer: Parameters<typeof liveStream>[0]) => {
+      const heard: string[] = [];
+      void (async () => {
+        for await (const chunk of liveStream(viewer, closing.signal) as unknown as AsyncIterable<Uint8Array>) {
+          const text = new TextDecoder().decode(chunk);
+          if (text.includes('retry')) heard.push('open');
+          for (const m of text.matchAll(/data: (\w+)/g)) heard.push(m[1]);
+        }
+      })().catch(() => {});
+      return heard;
+    };
+    const pages = {
+      admin: open({ admin: true, employeeId: null, teamId: null }), me: open({ admin: false, employeeId: me.id, teamId: mine.id }),
+      mate: open({ admin: false, employeeId: mate.id, teamId: mine.id }), stranger: open({ admin: false, employeeId: stranger.id, teamId: other.id }),
+    };
+    const settle = (ms = 250) => new Promise((r) => setTimeout(r, ms));
+    for (let i = 0; i < 40 && Object.values(pages).some((p) => !p.includes('open')); i++) await settle(50);
+    const after = async (act: () => Promise<unknown>) => {
+      Object.values(pages).forEach((p) => p.splice(0));
+      await act().catch(() => {});
+      await settle();
+      return Object.fromEntries(Object.entries(pages).map(([k, v]) => [k, v.join()]));
+    };
+    const note = (action: string, rest: object = {}) => () => log(db, admin, { action, summary: 'x', ...rest });
+    expect(await after(note('employee.registered', { employeeId: me.id }))).toEqual({ admin: 'now', me: 'now', mate: 'now', stranger: '' });
+    expect(await after(note('design.released', { employeeId: me.id }))).toEqual({ admin: 'now', me: 'now', mate: '', stranger: '' });
+    expect(await after(note('email.sent', { employeeId: me.id }))).toEqual({ admin: 'now', me: '', mate: '', stranger: '' });
+    expect(await after(note('feedback.received', { employeeId: me.id }))).toEqual({ admin: 'now', me: '', mate: '', stranger: '' });
+    expect(await after(note('settings.event'))).toEqual({ admin: 'now', me: 'all', mate: 'all', stranger: 'all' });
+    // Nothing is announced before it is final.
+    expect(await after(() => db.$transaction(async (tx) => {
+      await log(tx, admin, { action: 'employee.registered', summary: 'x', employeeId: me.id });
+      throw new Error('undone');
+    }))).toEqual({ admin: '', me: '', mate: '', stranger: '' });
+    // Someone who changes teams hears from the new one.
+    await db.employee.update({ where: { id: me.id }, data: { teamId: other.id } });
+    expect(await after(note('team.changed', { employeeId: me.id }))).toEqual({ admin: 'now', me: 'now', mate: '', stranger: 'now' });
+    expect(await after(note('employee.registered', { employeeId: stranger.id }))).toEqual({ admin: 'now', me: 'now', mate: '', stranger: 'now' });
+    closing.abort();
+    expect(await after(note('settings.event'))).toEqual({ admin: '', me: '', mate: '', stranger: '' });
   });
 });
 

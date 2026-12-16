@@ -1,7 +1,7 @@
 import { Download } from 'lucide-react';
 import type { Metadata } from 'next';
 import { OrdersTable, StartExport } from '@/components/admin/orders-table';
-import { Live } from '@/components/portal/live';
+import { Poll } from '@/components/portal/live';
 import { Empty, PageHead, Pill } from '@/components/ui/bits';
 import { formatWhen } from '@/lib/dates';
 import { db } from '@/server/db';
@@ -24,7 +24,7 @@ export default async function Orders() {
   const building = batches.some((b) => b.status === 'QUEUED' || b.status === 'BUILDING');
   return (
     <>
-      <Live seconds={building ? 4 : 20} />
+      {building && <Poll seconds={4} />}
       <PageHead title="Final print list" actions={<>{orders.length > 0 && <a className="btn btn-quiet" href="/api/admin/print-list" download><Download className="size-4" aria-hidden />Download list</a>}<StartExport count={ready.length} early={!selectionDeadline || new Date(selectionDeadline) > new Date()} /></>}>
         {orders.length} of {released} {released === 1 ? 'person' : 'people'} with designs {orders.length === 1 ? 'has' : 'have'} submitted a shirt.{' '}
         {selectionDeadline ? `Selections ${new Date(selectionDeadline) > new Date() ? 'close' : 'closed'} ${formatWhen(selectionDeadline, tz)}.` : 'No order cutoff is set.'} Print files are made at {print.dpi} DPI.

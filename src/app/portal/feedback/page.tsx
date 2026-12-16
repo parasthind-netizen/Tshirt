@@ -2,7 +2,6 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { Countdown } from '@/components/portal/countdown';
-import { Live } from '@/components/portal/live';
 import { ShirtSlot } from '@/components/shirt/stage-host';
 import { formatWhen } from '@/lib/dates';
 import type { Answer } from '@/server/chains';
@@ -16,7 +15,6 @@ const TITLE = 'poster words-in !text-[clamp(2.9rem,1.6rem+4.8vw,5.75rem)] !font-
 /** Nothing to write yet: say so, with the shirt for company. */
 const Waiting = ({ title, words, children, action }: { title: string; words: string; children: ReactNode; action?: ReactNode }) => (
   <section className="grid items-center gap-8 md:min-h-[calc(100svh-12rem)] md:grid-cols-2">
-    <Live />
     <ShirtSlot view="back" words={words} className="h-[42svh] min-h-64 md:order-last md:h-[min(72svh,44rem)]" />
     <div>
       <h1 className={TITLE}>{title}</h1>
@@ -28,8 +26,8 @@ const Waiting = ({ title, words, children, action }: { title: string; words: str
 
 export default async function FeedbackPage() {
   const user = await requireEmployee();
-  const { turn, event } = await portalState(user.employeeId);
-  if (!turn) return <Waiting title="Not started yet" words="Coming soon">We’ll email you when it’s your turn to give feedback.</Waiting>;
+  const { turn, event, gathering } = await portalState(user.employeeId);
+  if (!turn) return <Waiting title="Not started yet" words={gathering?.words ?? 'Coming soon'} action={gathering && gathering.people.length > 1 && <Link className="btn btn-quiet btn-hero" href="/portal">See your team</Link>}>{gathering ? `${gathering.lead} ${gathering.body}` : 'We’ll email you when it’s your turn to give feedback.'}</Waiting>;
   const written = turn.feedback[0]?.answers as Answer[] | undefined;
   if (turn.status === 'OPEN') {
     return (

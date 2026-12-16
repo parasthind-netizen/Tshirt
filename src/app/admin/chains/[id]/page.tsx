@@ -5,7 +5,6 @@ import { CancelChain, ChainEditor, GenerateDesigns, TurnActions } from '@/compon
 import { RawFeedback } from '@/components/admin/raw-feedback';
 import { Timeline } from '@/components/admin/timeline';
 import { ChainRing } from '@/components/chain-ring';
-import { Live } from '@/components/portal/live';
 import { Notice, PageHead, Pill } from '@/components/ui/bits';
 import { formatWhen } from '@/lib/dates';
 import { planStart, startRules, startView } from '@/server/chain-start';
@@ -44,7 +43,6 @@ export default async function ChainPage({ params }: { params: Promise<{ id: stri
   const released = chain.designSets.filter((s) => s.status !== 'DRAFT').length;
   return (
     <>
-      {!draft && <Live />}
       <p className="mb-3 text-[0.925rem]"><Link className="link" href="/admin/chains">All chains</Link></p>
       <PageHead title={chain.team.name} actions={<>{chain.status === 'COMPLETE' && <Link className="btn btn-primary" href="/admin/designs">Review designs</Link>}{chain.status !== 'COMPLETE' && chain.status !== 'CANCELLED' && <CancelChain id={id} draft={draft} submitted={live.filter((t) => t.status === 'SUBMITTED').length} />}</>}>
         {chain.status === 'DRAFT' && `Draft. Nobody has been notified.${plan === 'waiting' ? ' It starts by itself once everyone in it has registered. You can also publish it now.' : plan === 'ready' ? (rules.when === 'before' ? ` It starts by itself ${formatWhen(rules.startsAt, tz)}.` : rules.when === 'during' ? ' It starts by itself in a few seconds.' : '') : ''}`}

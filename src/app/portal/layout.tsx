@@ -3,6 +3,7 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { Brand } from '@/components/brand';
 import { DockLink } from '@/components/portal/dock-link';
+import { Live } from '@/components/portal/live';
 import { MusicControls, MusicProvider } from '@/components/portal/music';
 import { SmoothScroll } from '@/components/portal/smooth-scroll';
 import { Welcome } from '@/components/portal/welcome';
@@ -21,6 +22,7 @@ export default async function PortalLayout({ children }: { children: ReactNode }
     <MusicProvider config={config}>
       <Backdrop logo={branding.portalLogoId} company={event.companyName} shirt={shirt} />
       <SmoothScroll />
+      <Live />
       <div className="portal-shell">
         <a href="#main" className="btn btn-primary sr-only !fixed left-4 top-4 z-50 focus:not-sr-only">Skip to content</a>
         <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-center justify-between gap-3 px-4 pt-4 sm:px-6 [&>*]:pointer-events-auto">

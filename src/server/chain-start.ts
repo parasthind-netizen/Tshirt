@@ -39,6 +39,10 @@ export function planStart(team: Team, startBy: string | null, now = new Date()):
   return ready(shuffle([fresh[0], shuffle(here.filter((p) => p !== fresh[0]))[0]]));
 }
 
+const list = new Intl.ListFormat('en');
+/** “Asha, Rohan, Meera, and 5 more” */
+export const nameList = (names: string[]) => list.format(names.length > 4 ? [...names.slice(0, 3), `${names.length - 3} more`] : names);
+
 /** The dates of the event, if they are set, also hold for chains. */
 export async function startRules(now = new Date()) {
   const [{ auto, startBy }, { startsAt, endsAt }] = await Promise.all([getSetting('chains'), getSetting('event')]);

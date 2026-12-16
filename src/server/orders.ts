@@ -115,6 +115,10 @@ export async function setOrderStatus(actor: Actor, ids: string[], status: OrderS
     for (const order of orders) {
       if (order.status === status) continue;
       await tx.shirtOrder.update({ where: { id: order.id }, data: { status } });
+      if (status === 'RECEIVED') {
+        const revision = await tx.orderRevision.findFirstOrThrow({ where: { orderId: order.id }, orderBy: { number: 'desc' } });
+        await queueEmail(tx, 'shirt_received', { key: `shirt-received:${order.id}:${order.currentRevision}`, employeeId: order.employeeId, vars: { order_reference: order.reference, shirt_summary: describe(revision) }, shirts: `order_${revision.id}` });
+      }
       await log(tx, actor, { action: 'order.status', summary: `${order.reference} marked ${STATUS_LABEL[status].toLowerCase()}`, employeeId: order.employeeId, entity: ['ShirtOrder', order.id], before: { status: STATUS_LABEL[order.status] }, after: { status: STATUS_LABEL[status] } });
     }
   });

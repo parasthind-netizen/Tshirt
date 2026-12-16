@@ -77,28 +77,41 @@ export function createPaper() {
   return {
     front: front.texture,
     back: back.texture,
-    drawFront(shirt: string, logo: string | null) {
+    /** Logo over company name, like the printed front. */
+    drawFront(shirt: string, logo: string | null, company: string) {
       const { ink } = inks(shirt);
-      const key = `${ink}|${logo}`;
+      const key = `${ink}|${logo}|${company}`;
       if (key === frontKey) return;
       frontKey = key;
       const { ctx, texture } = front;
-      const wordmark = () => {
+      const [first, ...rest] = company.split(' ');
+      const draw = (mark: HTMLCanvasElement | null) => {
         ctx.clearRect(0, 0, W, H);
+        const width = 500;
+        let y = 150;
+        if (mark) {
+          const shape = mark.width / mark.height;
+          const w = shape > 2 ? width : Math.min(width * 0.46, width * 0.5 * shape);
+          ctx.drawImage(mark, (W - w) / 2, y, w, w / shape);
+          y += w / shape + 28;
+        }
         ctx.fillStyle = ink;
-        poster(ctx, 'Techsara', { x: 380, y: 130, w: 440, h: 180 }, 120, true);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'alphabetic';
+        let lead = 0;
+        for (const line of [first, rest.join(' ')].filter(Boolean)) {
+          ctx.font = `100px ${family()}`;
+          const size = Math.min(lead || width * 0.45, (100 * width) / ctx.measureText(line.toUpperCase()).width);
+          lead ||= size;
+          ctx.font = `${size}px ${family()}`;
+          y += size * 0.86;
+          ctx.fillText(line.toUpperCase(), W / 2, y);
+          y += size * 0.3;
+        }
         texture.needsUpdate = true;
       };
-      wordmark();
-      if (!logo) return;
-      silhouette(logo, ink).then((mark) => {
-        if (!mark || frontKey !== key) return;
-        ctx.clearRect(0, 0, W, H);
-        const w = Math.min(480, (220 * mark.width) / mark.height);
-        ctx.drawImage(mark, (W - w) / 2, 150, w, (w * mark.height) / mark.width);
-        texture.needsUpdate = true;
-        requestAnimationFrame(() => texture.dispatchEvent({ type: 'drawn' } as never));
-      }, () => {});
+      draw(null);
+      if (logo) silhouette(logo, ink).then((mark) => mark && frontKey === key && draw(mark), () => {});
     },
     drawBack(shirt: string, line: string | undefined) {
       const { ink, accent } = inks(shirt);

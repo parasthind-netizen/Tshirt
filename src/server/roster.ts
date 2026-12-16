@@ -3,6 +3,7 @@ import { strToU8, zipSync } from 'fflate';
 import { z } from 'zod';
 import { diff, log, type Actor } from './activity';
 import { db, isUniqueViolation, type Tx } from './db';
+import { getTemplate, queueEmail } from './email';
 import { AppError } from './errors';
 import { getSetting } from './settings';
 import { employeeSnapshot, ensureDepartment, ensureTeam, nameKey } from './teams';
@@ -193,7 +194,19 @@ export async function employeeImpact(id: string) {
   return notes;
 }
 
+/** Once the event has started, invite everyone who has not registered. Each person is invited once per enrolment. */
+export async function inviteEmployees(now = new Date()) {
+  const { startsAt, endsAt } = await getSetting('event');
+  if (!startsAt || new Date(startsAt) > now || (endsAt && new Date(endsAt) <= now)) return;
+  // Checked before queueing: a message skipped while this is off would count as that person's one invitation.
+  if (!(await getTemplate('invitation')).enabled || !(await getSetting('smtp')).eventEmailsEnabled) return;
+  const waiting = await db.employee.findMany({ where: { active: true, registeredAt: null, deletedAt: null }, select: { id: true } });
+  const keys = waiting.map(({ id }) => `invitation:${id}`);
+  const invited = new Set((await db.emailMessage.findMany({ where: { dedupeKey: { in: keys } }, select: { dedupeKey: true } })).map((m) => m.dedupeKey));
+  for (const { id } of waiting) if (!invited.has(`invitation:${id}`)) await queueEmail(db, 'invitation', { key: `invitation:${id}`, employeeId: id });
+}
+
 export async function exportRoster() {
-  const employees = await db.employee.findMany({ include: { team: true, department: true }, orderBy: { fullName: 'asc' } });
+  const employees = await db.employee.findMany({ where: { deletedAt: null }, include: { team: true, department: true }, orderBy: { fullName: 'asc' } });
   return toCsv([[...COLUMNS, 'Registered'], ...employees.map((e) => [e.employeeCode, e.fullName, e.email, e.department?.name, e.team?.name, e.active ? 'Yes' : 'No', e.registeredAt ? 'Yes' : 'No'])]);
 }

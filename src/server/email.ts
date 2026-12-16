@@ -79,7 +79,7 @@ function describe(error: unknown, config?: Smtp | null) {
 export async function getTemplate(key: TemplateKey, client: Db = db) {
   const saved = await client.emailTemplate.findUnique({ where: { key } });
   const { subject, body } = TEMPLATES[key];
-  return { key, subject: saved?.subject ?? subject, body: saved?.body ?? body, enabled: isOtp(key) ? true : (saved?.enabled ?? true) };
+  return { key, subject: saved?.subject ?? subject, body: saved?.body ?? body, enabled: isOtp(key) ? true : (saved?.enabled ?? !TEMPLATES[key].off) };
 }
 
 export async function saveTemplate(actor: Actor, input: { key: TemplateKey; subject: string; body: string; enabled: boolean }) {

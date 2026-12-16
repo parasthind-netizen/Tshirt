@@ -130,10 +130,16 @@ export function DesignEditor({ designs, colours, defaultLogo, print }: Props) {
             <Slider label="Top to bottom" value={spec.placement.yIn} min={-8} max={8} step={0.1} unit=" in" onChange={(yIn) => set({ placement: { ...spec.placement, yIn } })} />
           </Group>
           <Group title="Front">
-            <label className="flex items-center gap-3"><input type="checkbox" className="check" checked={!!spec.logo} onChange={(e) => set({ logo: e.target.checked ? defaultLogo : null })} />Place the logo differently on this design</label>
+            {spec.frontText && (
+              <>
+                <Field label="Front text" hint="Up to three lines.">{(p) => <textarea {...p} className="input" rows={2} maxLength={80} value={spec.frontText!.text} onChange={(e) => set({ frontText: { ...spec.frontText!, text: e.target.value } })} />}</Field>
+                <button type="button" className="btn btn-quiet btn-sm" onClick={() => set({ frontText: null })}>Use the logo instead</button>
+              </>
+            )}
+            <label className="flex items-center gap-3"><input type="checkbox" className="check" checked={!!spec.logo} onChange={(e) => set({ logo: e.target.checked ? defaultLogo : null })} />Set the size and position for this design</label>
             {spec.logo && (
               <>
-                <Slider label="Logo width" value={spec.logo.widthIn} min={1} max={14} step={0.1} unit=" in" onChange={(widthIn) => set({ logo: { ...spec.logo!, widthIn } })} />
+                <Slider label="Front width" value={spec.logo.widthIn} min={1} max={14} step={0.1} unit=" in" onChange={(widthIn) => set({ logo: { ...spec.logo!, widthIn } })} />
                 <Slider label="Left to right" value={spec.logo.offsetXIn} min={-7} max={7} step={0.1} unit=" in" onChange={(offsetXIn) => set({ logo: { ...spec.logo!, offsetXIn } })} />
                 <Slider label="From the top" value={spec.logo.topIn} min={0} max={18} step={0.1} unit=" in" onChange={(topIn) => set({ logo: { ...spec.logo!, topIn } })} />
               </>

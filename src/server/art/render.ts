@@ -1,5 +1,5 @@
 import sharp from 'sharp';
-import { contrast } from '@/lib/colour';
+import { contrast, rgb } from '@/lib/colour';
 import type { DesignSpec, Issue } from '@/lib/design-spec';
 import type { Settings } from '@/lib/settings-schema';
 import { readAsset } from '../storage';
@@ -25,16 +25,33 @@ async function loadImage(id: string | null | undefined): Promise<Image | null> {
   return { data: `data:${asset.mime};base64,${body.toString('base64')}`, width: asset.width ?? 1, height: asset.height ?? 1 };
 }
 
+/** The shape of a logo in one ink, for shirts it would otherwise vanish on. Null when it has no transparent background. */
+async function silhouette(id: string, ink: string): Promise<Image | null> {
+  const { body } = await readAsset(id);
+  const { data, info } = await sharp(body).resize({ width: 2400, height: 2400, fit: 'inside', withoutEnlargement: true }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const [red, green, blue] = rgb(ink);
+  let clear = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 40) clear++;
+    data[i] = red;
+    data[i + 1] = green;
+    data[i + 2] = blue;
+  }
+  if (clear < (info.width * info.height) / 10) return null;
+  const png = await sharp(data, { raw: { width: info.width, height: info.height, channels: 4 } }).png().toBuffer();
+  return { data: `data:image/png;base64,${png.toString('base64')}`, width: info.width, height: info.height };
+}
+
 const sheet = (widthIn: number, heightIn: number, body: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${widthIn}in" height="${heightIn}in" viewBox="0 0 ${widthIn * UNIT} ${heightIn * UNIT}">${body}</svg>`;
 
 const picture = (img: Image, x: number, y: number, w: number, h: number) =>
   `<image x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${w.toFixed(2)}" height="${h.toFixed(2)}" href="${img.data}"/>`;
 
-function imageIssues(img: Image, placedWidthIn: number, what: string): Issue[] {
+function imageIssues(img: Image, placedWidthIn: number, what: string, code = 'low-resolution'): Issue[] {
   const dpi = Math.round(img.width / placedWidthIn);
   return dpi < 150
-    ? [{ level: 'warning', code: 'low-resolution', message: `The ${what} prints at about ${dpi} DPI. Upload a larger file for a crisp result.` }]
+    ? [{ level: 'warning', code, message: `The ${what} prints at about ${dpi} DPI. Upload a larger file for a crisp result.` }]
     : [];
 }
 
@@ -56,25 +73,64 @@ export async function renderDesign(spec: DesignSpec, ctx: RenderContext): Promis
       pair && (tone === 'DARK' ? (pair.onDarkId ?? pair.onLightId) : (pair.onLightId ?? pair.onDarkId));
 
     const custom = await loadImage(pick(spec.frontArtwork));
-    if (custom) {
+    if (custom && !spec.logo) {
       const scale = Math.min((w - margin * 2) / custom.width, (h - margin * 2) / custom.height);
-      add(imageIssues(custom, (custom.width * scale) / UNIT, 'front artwork'));
+      add(imageIssues(custom, (custom.width * scale) / UNIT, 'front artwork', 'front-resolution'));
       return sheet(print.frontWidthIn, print.frontHeightIn, picture(custom, (w - custom.width * scale) / 2, margin, custom.width * scale, custom.height * scale));
     }
     const place = spec.logo ?? { widthIn: branding.logoWidthIn, offsetXIn: branding.logoOffsetXIn, topIn: branding.logoTopIn };
-    const logo = await loadImage(pick({ onDarkId: branding.printLogoOnDarkId, onLightId: branding.printLogoOnLightId }));
+    // The print logo for this kind of shirt, else the website logo, else the shape of whichever logo exists in a colour that shows.
+    const dark = branding.printLogoOnDarkId ?? branding.portalLogoId;
+    const light = branding.printLogoOnLightId;
+    const wanted = tone === 'DARK' ? dark : light;
+    const spare = tone === 'DARK' ? light : dark;
+    const logo = (await loadImage(wanted)) ?? (spare ? ((await silhouette(spare, spec.colours[tone === 'DARK' ? 'onDark' : 'onLight'].ink)) ?? (await loadImage(spare))) : null);
+    const usesLogo = !custom && (!spec.frontText || spec.frontText.logo);
+    if (logo && usesLogo) {
+      if (!wanted) add([{ level: 'warning', code: 'one-logo', message: `No logo for ${tone === 'DARK' ? 'dark' : 'light'} shirts is uploaded, so the shape of your logo is printed in one colour there.` }]);
+      if (!branding.printLogoOnDarkId && !light) add([{ level: 'warning', code: 'site-logo', message: 'The website logo is used for printing. Upload a logo at least 2,000 px wide for a sharp result.' }]);
+    }
     const width = place.widthIn * UNIT;
     const x = (w - width) / 2 + place.offsetXIn * UNIT;
     const y = place.topIn * UNIT;
     let height: number;
     let body: string;
-    if (logo) {
+    if (custom) {
+      height = (width * custom.height) / custom.width;
+      body = picture(custom, x, y, width, height);
+      add(imageIssues(custom, place.widthIn, 'front artwork', 'front-resolution'));
+    } else if (spec.frontText) {
+      const { font, onDark, onLight } = spec.frontText;
+      const ink = tone === 'DARK' ? onDark : onLight;
+      const lines = spec.frontText.text.toUpperCase().split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 3);
+      // A lockup: the first line sets the width, and longer lines below shrink to match it.
+      const lead = Math.min(width * 0.45, width / measure(font, lines[0] ?? ''));
+      const sizes = lines.map((l) => Math.min(lead, width / measure(font, l)));
+      const cap = capHeight(font);
+      body = '';
+      let at = y;
+      if (spec.frontText.logo && logo) {
+        // A wide logo takes the full width; a symbol sits centred above the name.
+        const shape = logo.width / logo.height;
+        const logoW = shape > 2 ? width : Math.min(width * 0.46, width * 0.5 * shape);
+        body += picture(logo, x + (width - logoW) / 2, at, logoW, logoW / shape);
+        add(imageIssues(logo, logoW / UNIT, 'front logo', 'front-resolution'));
+        at += logoW / shape + width * 0.07;
+      } else if (spec.frontText.logo) add([{ level: 'warning', code: 'placeholder-logo', message: 'No company logo is uploaded yet, so only the name is printed.' }]);
+      lines.forEach((l, i) => {
+        at += sizes[i] * cap;
+        body += `<path fill="${ink}" d="${linePath({ font, text: l, size: sizes[i], x: x + width / 2, y: at, align: 'middle' })}"/>`;
+        if (i < lines.length - 1) at += Math.min(sizes[i], sizes[i + 1]) * 0.34;
+      });
+      height = at - y;
+      if (Math.min(...sizes) < 14) add([{ level: 'error', code: 'front-small', message: 'Some of the front text is too small to print clearly. Make it wider, shorten it, or split it over more lines.' }]);
+      for (const shirt of ctx.colours.filter((c) => c.tone === tone)) {
+        if (contrast(ink, shirt.hex) < 1.8) add([{ level: 'warning', code: 'front-contrast', message: `The front text colour is hard to see on ${shirt.name}.` }]);
+      }
+    } else if (logo) {
       height = (width * logo.height) / logo.width;
       body = picture(logo, x, y, width, height);
-      add(imageIssues(logo, place.widthIn, 'front logo'));
-      if (!branding.printLogoOnDarkId || !branding.printLogoOnLightId) {
-        add([{ level: 'warning', code: 'one-logo', message: 'Only one print logo variant is uploaded. Check that it reads on both dark and light shirts.' }]);
-      }
+      add(imageIssues(logo, place.widthIn, 'front logo', 'front-resolution'));
     } else {
       // Stand-in wordmark until the real print logo is uploaded.
       const size = width / measure('display', 'TECHSARA', 0.04);
@@ -84,7 +140,7 @@ export async function renderDesign(spec: DesignSpec, ctx: RenderContext): Promis
       add([{ level: 'warning', code: 'placeholder-logo', message: 'The front uses a placeholder wordmark. Upload the Techsara print logo in Branding & Music.' }]);
     }
     if (x < margin - 1 || x + width > w - margin + 1 || y + height > h - margin + 1) {
-      add([{ level: 'error', code: 'front-bounds', message: 'The front logo sits outside the print-safe area.' }]);
+      add([{ level: 'error', code: 'front-bounds', message: 'The front design sits outside the print-safe area. Make it smaller or move it.' }]);
     }
     return sheet(print.frontWidthIn, print.frontHeightIn, body);
   };
@@ -136,8 +192,8 @@ export async function renderDesign(spec: DesignSpec, ctx: RenderContext): Promis
     return sheet(print.backWidthIn, print.backHeightIn, `<g transform="translate(${x.toFixed(2)} ${y.toFixed(2)}) scale(${scale})">${body}</g>`);
   };
 
-  const missing = missingCharacters(`${spec.text.headline}${spec.text.support}${spec.text.footer}`);
-  if (missing.length && spec.layout !== 'artwork') {
+  const missing = missingCharacters(`${spec.layout === 'artwork' ? '' : `${spec.text.headline}${spec.text.support}${spec.text.footer}`}${spec.frontText?.text ?? ''}`);
+  if (missing.length) {
     add([{ level: 'error', code: 'characters', message: `These characters cannot be printed with the built-in fonts: ${missing.join(' ')}. Replace them or upload artwork.` }]);
   }
   const [frontDark, frontLight, backDark, backLight] = [await front('DARK'), await front('LIGHT'), await back('DARK'), await back('LIGHT')];

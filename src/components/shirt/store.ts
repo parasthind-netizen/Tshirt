@@ -33,7 +33,7 @@ let pauses = 0;
 let status: Status = { wanted: false, off: false, live: false };
 /** Set by the scene when it only draws on request, so changes can ask for a frame. */
 let wake: (() => void) | null = null;
-export let logoUrl: string | null = null;
+export const brand = { logo: null as string | null, company: 'Techsara' };
 
 function update(patch: Partial<Status> = {}) {
   const next = { ...status, ...patch, wanted: backdrops > 0 && pauses === 0 };
@@ -45,8 +45,8 @@ function update(patch: Partial<Status> = {}) {
 
 export const stage = {
   slots,
-  addBackdrop(logo: string | null) {
-    logoUrl = logo;
+  addBackdrop(logo: string | null, company: string) {
+    Object.assign(brand, { logo, company });
     backdrops++;
     update();
     return () => {

@@ -10,7 +10,7 @@ const turn: Variable[] = [...COMMON, 'team_name', 'recipient_name', 'feedback_de
 
 /** Photographs of the 3D shirt in public/email. */
 export type Banner = 'welcome' | 'turn' | 'circle' | 'designs' | 'order';
-type Template = { label: string; when: string; variables: Variable[]; locked?: boolean; banner?: Banner; subject: string; body: string };
+type Template = { label: string; when: string; variables: Variable[]; locked?: boolean; /** Not sent until an admin switches it on. */ off?: boolean; banner?: Banner; subject: string; body: string };
 
 const defineTemplates = <K extends string>(templates: Record<K, Template>) => templates;
 
@@ -24,6 +24,11 @@ export const TEMPLATES = defineTemplates({
     label: 'Sign-in code', when: 'Someone signs in', locked: true, variables: [...COMMON, 'code', 'code_minutes'],
     subject: 'Your sign-in code for {{event_title}}',
     body: 'Hi {{first_name}},\n\nUse this code to sign in:\n\n# {{code}}\n\nIt works once and expires in {{code_minutes}} minutes. If you did not ask for it, you can ignore this email.',
+  },
+  invitation: {
+    label: 'Invitation to register', when: 'The event starts, to everyone on the roster who has not registered', off: true, variables: COMMON,
+    subject: '{{event_title}}: register to get your T-shirt',
+    banner: 'welcome', body: '# You’re invited\n\nHi {{first_name}},\n\nThe event has started. Register with your company email, write a few good words about one teammate, and their words about you become your T-shirt.\n\n[Register now]({{site_url}}/register)',
   },
   registration_confirmed: {
     label: 'Registration confirmed', when: 'Registration is complete', variables: [...COMMON, 'team_name'],
@@ -51,9 +56,9 @@ export const TEMPLATES = defineTemplates({
     banner: 'circle', body: '# Circle complete\n\nHi {{first_name}},\n\nEveryone in {{team_name}} has given and received feedback. We’re turning the words written about you into three T-shirt designs and will email you when they’re ready.',
   },
   designs_ready: {
-    label: 'Three designs ready', when: 'An admin releases designs', variables: [...COMMON, 'selection_deadline'],
-    subject: 'Your three T-shirt designs are ready',
-    banner: 'designs', body: '# Your designs are ready\n\nHi {{first_name}},\n\nThree designs, made from what a teammate wrote about you. Pick one, then choose your size and colour by **{{selection_deadline}}**.\n\n[Choose my T-shirt]({{site_url}}/portal/designs)',
+    label: 'T-shirt released', when: 'Someone’s three designs are released', variables: [...COMMON, 'selection_deadline'],
+    subject: 'Your T-shirt has been released: submit your final design',
+    banner: 'designs', body: '# Your T-shirt is here to see\n\nHi {{first_name}},\n\nYour T-shirt has been released in three designs, made from what a teammate wrote about you.\n\nNow submit your final design to be printed: pick one, choose your size and colour, and press **Submit for Printing** by **{{selection_deadline}}**.\n\n[Choose my T-shirt]({{site_url}}/portal/designs)',
   },
   selection_reminder: {
     label: 'Shirt selection reminder', when: 'Before the selection deadline', variables: [...COMMON, 'selection_deadline'],
@@ -64,6 +69,11 @@ export const TEMPLATES = defineTemplates({
     label: 'Shirt submitted', when: 'An employee submits for printing', variables: [...COMMON, 'selection_deadline', 'order_reference', 'shirt_summary'],
     subject: 'T-shirt order {{order_reference}} received',
     banner: 'order', body: '# Great pick\n\nHi {{first_name}},\n\nWe have your order: **{{shirt_summary}}**. Selections close at {{selection_deadline}}.\n\n[Watch the reveal]({{site_url}}/portal/reveal)',
+  },
+  shirt_received: {
+    label: 'T-shirt has arrived', when: 'An admin marks a shirt as received', variables: [...COMMON, 'order_reference', 'shirt_summary'],
+    subject: 'Your T-shirt has arrived',
+    banner: 'order', body: '# It’s here\n\nHi {{first_name}},\n\nYour T-shirt is back from the printer: **{{shirt_summary}}**. Collect it from the event team and quote order {{order_reference}}.',
   },
 });
 export type TemplateKey = keyof typeof TEMPLATES;
@@ -87,10 +97,10 @@ const fillIn = (text: string, vars: Vars) => text.replace(/\{\{\s*(\w+)\s*\}\}/g
 
 export type EmailImages = {
   /** The logo from Branding & Music, with its real proportions. */
-  logo?: { src: string; width: number; height: number } | null;
+  logo?: { src: string; width: number; height: number; withName: boolean } | null;
   banner?: { src: string; alt: string } | null;
 };
-type Theme = { background: string; accent: string };
+type Theme = { background: string; accent: string; companyName?: string };
 const DEFAULT_THEME: Theme = { background: '#071426', accent: '#a9dcff' };
 /** The banners are photographed on the standard navy. With other event colours a plain header looks better. */
 export const bannersFit = (theme: Theme) => theme.background.toLowerCase() === DEFAULT_THEME.background && theme.accent.toLowerCase() === DEFAULT_THEME.accent;
@@ -130,10 +140,12 @@ export function renderEmail(template: { subject: string; body: string }, vars: V
   }).join('');
 
   const { logo, banner } = images;
+  const company = esc(theme.companyName ?? 'Techsara');
   const shrink = logo ? Math.min(1, 44 / logo.height, 220 / logo.width) : 1;
-  const mark = logo
-    ? `<img src="${esc(logo.src)}" width="${Math.round(logo.width * shrink)}" height="${Math.round(logo.height * shrink)}" alt="Techsara" style="display:block;border:0;color:#ffffff;font-family:${SANS};font-size:20px;font-weight:800">`
-    : `<span style="font-family:${SANS};font-size:22px;font-weight:800;color:#ffffff">Techsara</span>`;
+  const name = `<span style="font-family:${SANS};font-size:21px;line-height:1.25;font-weight:800;color:#ffffff">${company}</span>`;
+  const picture = logo && `<img src="${esc(logo.src)}" width="${Math.round(logo.width * shrink)}" height="${Math.round(logo.height * shrink)}" alt="${company}" style="display:block;border:0;color:#ffffff;font-family:${SANS};font-size:20px;font-weight:800">`;
+  const mark = !picture ? name : !logo.withName ? picture
+    : `<table role="presentation" cellspacing="0" cellpadding="0"><tr><td style="padding-right:14px">${picture}</td><td>${name}</td></tr></table>`;
   const preheader = plain(parts.find((b) => !/^(hi|hello|dear)\b/i.test(b)) ?? '').replace(/\s+/g, ' ').slice(0, 140);
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${esc(subject)}</title>
 <style>@media (max-width:480px){.pad{padding-left:24px!important;padding-right:24px!important}.title{font-size:38px!important}}</style></head>
@@ -146,7 +158,7 @@ ${banner ? `<tr><td bgcolor="${theme.background}" style="background:${theme.back
 ${title ? `<tr><td class="pad" bgcolor="${theme.background}" style="background:${theme.background};padding:${banner ? 26 : 10}px 40px 36px"><h1 class="title" style="margin:0;font-family:${POSTER};font-size:52px;line-height:1.06;font-weight:400;letter-spacing:0.5px;text-transform:uppercase;color:#ffffff">${inline(title).replaceAll(`color:${theme.background}`, 'color:#ffffff')}</h1></td></tr>` : ''}
 <tr><td bgcolor="${theme.accent}" style="background:${theme.accent};height:6px;font-size:0;line-height:0">&nbsp;</td></tr>
 <tr><td class="pad" style="padding:34px 40px 30px;font-family:${SANS};font-size:17px;line-height:1.6;color:#33475c">${blocks}</td></tr>
-<tr><td class="pad" style="padding:0 40px 34px;font-family:${SANS};font-size:13px;line-height:1.55;color:#5d7186"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td style="border-top:1px solid #dbe7f2;padding-top:18px"><strong style="color:#33475c">${esc(vars.event_title ?? '')}</strong><br>Sent automatically to people taking part in the event.</td></tr></table></td></tr>
+<tr><td class="pad" style="padding:0 40px 34px;font-family:${SANS};font-size:13px;line-height:1.55;color:#5d7186"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td style="border-top:1px solid #dbe7f2;padding-top:18px"><strong style="color:#33475c">${company}</strong><br>${esc(vars.event_title ?? '')}. Sent automatically to people taking part in the event.</td></tr></table></td></tr>
 </table></td></tr></table></body></html>`;
   return { subject, html, text: [title, ...parts].filter((x): x is string => !!x).map(plain).join('\n\n') };
 }

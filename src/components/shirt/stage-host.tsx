@@ -23,8 +23,8 @@ export function StageHost() {
 }
 
 /** Put this on a page to get the moving background. */
-export function Backdrop({ logo }: { logo: string | null }) {
-  useLayoutEffect(() => stage.addBackdrop(logo ? `/api/logo?v=${logo}` : null), [logo]);
+export function Backdrop({ logo, company }: { logo: string | null; company: string }) {
+  useLayoutEffect(() => stage.addBackdrop(logo ? `/api/logo?v=${logo}` : null, company), [logo, company]);
   return null;
 }
 

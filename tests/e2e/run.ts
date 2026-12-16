@@ -66,8 +66,26 @@ const mail = (n: string) => `demo.${n}@techsarasolutions.com`;
 
 let browser: Browser | undefined;
 const problems: string[] = [];
+// A silent stand-in for the device's voice that keeps what it was asked to say. It refuses before a click, as browsers do.
+const VOICE = `(() => {
+  let timer = 0;
+  const said = [];
+  const voices = [{ name: 'Cloud voice', lang: 'en-IN', localService: false }, { name: 'Microsoft Heera', lang: 'en-IN', localService: true }];
+  const synth = {
+    getVoices: () => voices, addEventListener() {}, removeEventListener() {},
+    cancel() { clearTimeout(timer); },
+    speak(u) {
+      if (!navigator.userActivation.hasBeenActive) return void setTimeout(() => u.onerror());
+      said.push(u.voice.name + ': ' + u.text);
+      setTimeout(() => u.onstart());
+      timer = setTimeout(() => u.onend(), 6000);
+    },
+  };
+  for (const [name, value] of Object.entries({ said, speechSynthesis: synth, SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } } })) Object.defineProperty(window, name, { value, configurable: true });
+})()`;
 async function person(options: Parameters<Browser['newContext']>[0] = {}) {
   const context = await browser!.newContext({ viewport: { width: 1440, height: 900 }, baseURL: BASE, ...options });
+  await context.addInitScript({ content: VOICE });
   const page = await context.newPage();
   page.setDefaultTimeout(20_000);
   page.on('pageerror', (e) => problems.push(`${page.url()}: ${e.message}`));
@@ -80,6 +98,7 @@ const codeTo = async (to: string, after: number) => {
   const message = await until(`code for ${to}`, () => inbox.find((m) => m.to === to && m.id > after && / code for /.test(m.subject)));
   return /\b(\d{6})\b/.exec(message.text)![1];
 };
+const heard = (page: Page) => page.evaluate(() => (window as unknown as { said: string[] }).said);
 const enter = async (page: Page) => {
   const button = page.getByRole('button', { name: 'Enter event' });
   await button.click();
@@ -166,6 +185,12 @@ try {
     if (name === 'aarav') {
       await p.page.waitForTimeout(2500);
       await shot(p.page, '04-welcome-mobile', false);
+      const said = (await p.page.locator('.bubble').innerText()).replace(/\s+/g, ' ');
+      ok(said.startsWith('Hey! Welcome Aarav to Techsara Feedback Chain & T-Shirt Reveal Event.') && said.includes('Enter event'), 'the doll greets people by name');
+      const button = (await p.page.getByRole('button', { name: 'Enter event' }).boundingBox())!;
+      ok(button.y + button.height <= p.page.viewportSize()!.height, 'the enter button is in view on a phone without scrolling');
+      const spoken = await heard(p.page);
+      ok(spoken.length === 1 && spoken[0].startsWith('Microsoft Heera: Hey! Welcome Aarav to Techsara Feedback Chain'), 'the doll says it aloud once, in a voice that stays on the device');
     }
     await enter(p.page);
   }
@@ -176,6 +201,10 @@ try {
   ok((await late0.page.getByRole('button', { name: 'Use the admin setup code' }).count()) === 0, 'the setup code is gone once emailed codes work');
   await late0.context.close();
 
+  // First the careful way, with an admin checking each set. Automatic release is tested at the end.
+  await a.goto('/admin/designs');
+  await a.getByLabel('Send designs to employees automatically').click();
+  await a.getByText('Designs now wait for you to release them.').waitFor();
   await a.goto('/admin/chains');
   await a.getByRole('button', { name: 'Set up chain' }).click();
   await a.waitForURL('**/admin/chains/*');
@@ -254,6 +283,13 @@ try {
   await a.getByLabel('Logo for the website').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: logo });
   await a.getByRole('img', { name: 'Current logo for the website' }).waitFor();
   ok((await fetch(`${BASE}/api/logo`)).ok, 'the site logo is live');
+  const brandView = await person();
+  await brandView.page.goto('/login');
+  await brandView.page.getByText('Techsara Consulting Pvt Ltd').first().waitFor();
+  ok(await brandView.page.locator('main img').first().evaluate((el: HTMLImageElement) => el.naturalWidth > 0), 'the logo and the company name stand together on the sign-in page');
+  await brandView.page.waitForTimeout(3500);
+  await shot(brandView.page, '09b-sign-in-branded');
+  await brandView.context.close();
   await a.getByLabel('For dark shirts').setInputFiles({ name: 'print.png', mimeType: 'image/png', buffer: logo });
   await a.getByRole('img', { name: 'Current for dark shirts' }).waitFor();
   const seconds = 8;
@@ -278,14 +314,20 @@ try {
   console.log('\n6b. T-shirt defaults');
   await a.goto('/admin/shirts');
   await a.getByRole('img', { name: 'Preview of this default design' }).waitFor();
+  await a.waitForTimeout(700);
+  await shot(a, '10a-front-logo');
+  await a.getByLabel('Front design').selectOption({ label: 'Text' });
+  await a.getByLabel('Front text').fill('Techsara\n2026');
   await a.getByRole('tab', { name: 'Design 3' }).click();
   await a.getByLabel('Lettering').selectOption({ label: 'Classic serif' });
-  await a.getByRole('button', { name: 'Save default designs' }).click();
-  await a.getByText('Default designs saved.').waitFor();
-  await a.getByRole('button', { name: 'Apply to 3 existing draft sets' }).click();
-  await a.getByRole('button', { name: 'Apply to drafts' }).click();
-  await a.getByText('Drafts now use the default designs.').waitFor();
-  ok((await q('SELECT r.spec FROM "Design" d JOIN "DesignRevision" r ON r.id = d."currentRevisionId" WHERE d.slot = 3')).every((x) => x.spec.font === 'serif'), 'the new default lettering reached every draft');
+  // Nothing saved yet: applying has to save first.
+  await a.getByRole('button', { name: 'Use these designs for 3 people with designs already' }).click();
+  await a.getByRole('button', { name: 'Save and apply' }).click();
+  await a.getByText('Everyone who has not ordered now has these designs.').waitFor();
+  const applied = await q('SELECT d.slot, r.spec FROM "Design" d JOIN "DesignRevision" r ON r.id = d."currentRevisionId"');
+  ok(applied.length === 9 && applied.every((x) => x.spec.frontText?.text === 'Techsara\n2026' && (x.slot !== 3 || x.spec.font === 'serif')), 'the new front and lettering reached everyone');
+  await a.getByRole('tab', { name: 'Front' }).click();
+  await a.waitForTimeout(900);
   await a.getByRole('button', { name: 'Add shirt type' }).click();
   await a.getByLabel('Shirt type 2').fill('Oversized');
   await a.getByRole('button', { name: 'Save options' }).click();
@@ -309,9 +351,9 @@ try {
   await a.getByRole('button', { name: 'Approve all three' }).click();
   await a.getByRole('button', { name: 'Release to employee' }).click();
   await a.getByText('Released. The employee gets an email.').waitFor();
-  await until('designs email', () => inbox.find((m) => m.to === mail('nishtha') && /three T-shirt designs are ready/.test(m.subject)));
+  await until('designs email', () => inbox.find((m) => m.to === mail('nishtha') && /T-shirt has been released/.test(m.subject)));
   ok(true, 'reviewed, edited, approved, released and emailed');
-  const designsMail = inbox.find((m) => m.to === mail('nishtha') && /three T-shirt designs are ready/.test(m.subject))!;
+  const designsMail = inbox.find((m) => m.to === mail('nishtha') && /T-shirt has been released/.test(m.subject))!;
   ok((designsMail.html.match(/src="data:image\/(png|jpeg);base64,/g) ?? []).length === 2 && !designsMail.html.includes('cid:'), 'the email carries the uploaded logo and a picture of the three shirts');
 
   console.log('\n4. Nishtha chooses Design 2, M, Navy');
@@ -371,6 +413,42 @@ try {
 
   console.log('\n6c. Static reveal');
   const session = await people.nishtha.context.storageState();
+  for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 650], [1024, 768], [820, 1180], [844, 390], [390, 664], [375, 553], [320, 568]]) {
+    const hello = await person({ viewport: { width, height }, storageState: session });
+    await hello.page.goto('/portal');
+    await hello.page.getByRole('button', { name: 'Enter event', exact: true }).waitFor();
+    await hello.page.waitForTimeout(3500);
+    await shot(hello.page, `15b-welcome-${width}`, false);
+    const fit = await hello.page.locator('dialog[open]').evaluate((el) => {
+      const [doll, title] = ['.doll', '#welcome-title'].map((s) => el.querySelector(s)!.getBoundingClientRect());
+      const logo = el.querySelector('img');
+      const button = el.querySelector('.btn-primary')!.getBoundingClientRect();
+      return { over: el.scrollWidth - el.clientWidth, button: document.activeElement === el.querySelector('.btn-primary') && el.scrollTop === 0 && button.bottom <= innerHeight, logo: !!logo && logo.naturalWidth > 0 && el.textContent!.includes('Techsara Consulting'), right: doll.left > title.left + title.width / 2 };
+    });
+    ok(fit.over <= 0 && fit.logo && fit.right && fit.button, `the welcome shows logo, company name, the doll on the right and the button at ${width} × ${height}`);
+    await hello.context.close();
+  }
+  const revisit = await person({ storageState: session });
+  await revisit.page.goto('/portal');
+  await revisit.page.getByRole('button', { name: 'Hear the greeting' }).waitFor();
+  await revisit.page.waitForTimeout(1500);
+  ok((await heard(revisit.page)).length === 0, 'after a reload she waits for a click, as browsers require');
+  await revisit.page.getByRole('button', { name: 'Hear the greeting' }).click();
+  await revisit.page.getByRole('button', { name: 'Stop the greeting' }).click();
+  await revisit.page.getByRole('button', { name: 'Hear the greeting' }).waitFor();
+  await revisit.page.getByRole('button', { name: 'Enter without music' }).click();
+  ok((await heard(revisit.page)).length === 1, 'the greeting can be played and stopped');
+  await revisit.context.close();
+  for (const muted of [true, false]) {
+    const direct = await person({ storageState: session });
+    await direct.context.addInitScript({ content: `localStorage.setItem('techsara-muted', '${muted ? 1 : 0}')` });
+    await direct.page.goto('/portal');
+    await enter(direct.page);
+    const last = await heard(direct.page);
+    if (muted) ok(last.length === 0, 'she stays quiet for someone who muted the sound');
+    else ok(last.length === 1 && last[0].endsWith('Event.'), 'going straight in plays only the welcome, not the part about the button');
+    await direct.context.close();
+  }
   const still = await person({ ...phoneView, storageState: session, reducedMotion: 'reduce' });
   await still.page.goto('/portal/reveal');
   await enter(still.page);
@@ -381,6 +459,7 @@ try {
   ok((await still.page.locator('canvas').count()) === 0, 'reduced motion shows the flat front and back');
   await still.context.close();
   const broken = await (await browser.newContext({ baseURL: BASE, storageState: session })).newPage();
+  await broken.addInitScript({ content: VOICE });
   await broken.route('**/models/shirt.bin', (r) => r.abort());
   await broken.goto('/portal/reveal');
   await enter(broken);
@@ -452,6 +531,14 @@ try {
   fs.writeFileSync(`${OUT}/vendor-back-mockup.jpg`, zip[`mockups/${order.reference}-R1_back.jpg`]);
   ok((await q('SELECT status::text s FROM "ShirtOrder"'))[0].s === 'EXPORTED', 'the order is marked Exported');
 
+  await a.goto('/admin');
+  const printed = await a.getByTestId('print-list').innerText();
+  ok(printed.includes('Nishtha Demo') && printed.includes('Design 2, Oversized, size M, Navy'), 'the overview shows the final print list');
+  await loaded(a, '[data-testid=print-list] img', 1);
+  await shot(a, '18b-overview-print-list');
+  const listed = await admin.context.request.get('/api/admin/print-list');
+  ok(listed.ok() && (await listed.text()).includes('Nishtha Demo') && (await other.get('/api/admin/print-list')).status() === 404, 'the list downloads for admins only');
+
   console.log('\nEvery admin page, desktop and mobile');
   const phone = await person({ ...phoneView, storageState: await admin.context.storageState() });
   for (const path of ['/admin', '/admin/employees', '/admin/teams', '/admin/chains', '/admin/shirts', '/admin/designs', '/admin/orders', '/admin/email', '/admin/branding', '/admin/settings', '/admin/activity', `/admin/designs/${set.id}`]) {
@@ -492,6 +579,51 @@ try {
   await loaded(n, '[role=radio] img', 2);
   ok((await n.getByLabel('Colour', { exact: true }).count()) === 0 && (await n.getByLabel('Size', { exact: true }).count()) === 1, 'the employee sees one design and a fixed colour, and still picks a size');
   await shot(n, '21-fixed-choices');
+
+  console.log('\nAutomatic release');
+  await a.goto('/admin/designs');
+  await a.getByLabel('Send designs to employees automatically').click();
+  await a.getByRole('button', { name: 'Turn on and send' }).click();
+  await until('everyone released', async () => (await q('SELECT count(*)::int n FROM "DesignSet" WHERE status = \'RELEASED\''))[0].n === 3);
+  await until('both emails', () => ['aarav', 'meera'].every((x) => inbox.some((m) => m.to === mail(x) && /T-shirt has been released/.test(m.subject))));
+  ok(true, 'the other two get their designs and an email without any approval');
+  await people.aarav.page.goto('/portal');
+  await people.aarav.page.getByRole('heading', { name: /Pick your shirt/ }).waitFor();
+  ok(true, 'and their home page asks them to pick');
+  await shot(a, '22-auto-release');
+
+  console.log('\nRe-enroll and delete');
+  await a.goto('/admin/employees');
+  await a.getByLabel('Select Aarav Demo').check();
+  await shot(a, '23-people-selected');
+  await a.getByRole('button', { name: 'Re-enroll' }).click();
+  await a.getByText(/must register again with an email code/).waitFor();
+  await shot(a, '24-reenroll-dialog', false);
+  await a.getByRole('dialog').getByRole('button', { name: 'Re-enroll' }).click();
+  await a.getByText(/Aarav Demo re-enrolled/).waitFor();
+  await people.aarav.page.goto('/portal');
+  ok(people.aarav.page.url().endsWith('/login'), 'a re-enrolled person is signed out');
+  await people.aarav.page.goto('/register');
+  await people.aarav.page.getByLabel('Full name').fill('Aarav Demo');
+  await people.aarav.page.getByLabel('Company email').fill(mail('aarav'));
+  await people.aarav.page.getByLabel('Company email').blur();
+  await until('prefilled team', async () => (await people.aarav.page.getByLabel('Team name').inputValue()) === 'Sakshi Team');
+  const again = lastMail();
+  await people.aarav.page.getByRole('button', { name: 'Email me a code' }).click();
+  await people.aarav.page.getByLabel('6-digit code').fill(await codeTo(mail('aarav'), again));
+  await people.aarav.page.getByRole('button', { name: 'Continue' }).click();
+  await people.aarav.page.waitForURL('**/portal');
+  await people.aarav.page.getByRole('heading', { name: /You’re in/ }).waitFor();
+  ok(true, 'and starts again from an empty home page after registering');
+  await a.goto('/admin/chains');
+  await a.getByText('Teams that need a chain').waitFor();
+  ok(true, 'the team is offered a new chain');
+  await a.goto('/admin/employees');
+  await a.getByLabel('Select everyone on this page').check();
+  await a.getByRole('button', { name: 'Delete' }).click();
+  await a.getByRole('button', { name: 'Delete permanently' }).click();
+  await a.getByText('No employees here yet').waitFor();
+  ok((await q('SELECT (SELECT count(*) FROM "Employee") + (SELECT count(*) FROM "Chain") + (SELECT count(*) FROM "Feedback") + (SELECT count(*) FROM "ShirtOrder") AS n'))[0].n === '0', 'deleting everyone leaves no test data behind');
   ok(!problems.length, `no browser errors${problems.length ? `:\n${[...new Set(problems)].join('\n')}` : ''}`);
   console.log(`\n${passed} checks passed. Screenshots: ${OUT}`);
 } catch (error) {

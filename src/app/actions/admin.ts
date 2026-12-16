@@ -15,6 +15,7 @@ import * as email from '@/server/email';
 import { AppError } from '@/server/errors';
 import { requestExport } from '@/server/exports';
 import * as orders from '@/server/orders';
+import * as people from '@/server/people';
 import * as roster from '@/server/roster';
 import { asAdmin, str, strs } from '@/server/session';
 import { getSetting, updateSetting } from '@/server/settings';
@@ -42,6 +43,17 @@ export async function saveEmployee(id: string | null, form: roster.EmployeeForm)
 }
 export async function getEmployeeImpact(id: string) {
   return asAdmin(() => roster.employeeImpact(str(id)));
+}
+
+const resetMode = (mode: unknown) => z.enum(['reenroll', 'delete']).parse(mode);
+export async function getResetImpact(ids: string[], mode: people.ResetMode) {
+  return asAdmin(() => people.resetImpact(strs(ids), resetMode(mode)));
+}
+export async function resetPeople(ids: string[], mode: people.ResetMode) {
+  return asAdmin((actor) => people.resetPeople(actor, strs(ids), resetMode(mode)));
+}
+export async function setPeopleActive(ids: string[], active: boolean) {
+  return asAdmin((actor) => people.setPeopleActive(actor, strs(ids), active === true));
 }
 
 // Teams
@@ -159,10 +171,13 @@ export async function saveShirtOptions(input: orders.ShirtOptions) {
 
 // T-shirt defaults
 export async function saveDesignDefaults(input: Settings['designDefaults']) {
-  return asAdmin(async (actor) => void (await updateSetting(actor, 'designDefaults', { design1: input.design1, design2: input.design2, design3: input.design3 })));
+  return asAdmin(async (actor) => void (await updateSetting(actor, 'designDefaults', { front: input.front, design1: input.design1, design2: input.design2, design3: input.design3 })));
 }
-export async function applyDesignDefaults() {
-  return asAdmin((actor) => designs.applyDefaults(actor));
+export async function applyDesignDefaults(part: 'front' | 'all') {
+  return asAdmin((actor) => designs.applyDefaults(actor, part === 'front' ? 'front' : 'all'));
+}
+export async function setAutoRelease(auto: boolean) {
+  return asAdmin(async (actor) => void (await updateSetting(actor, 'release', { auto: auto === true })));
 }
 export async function saveShirtChoice(input: Settings['shirtChoice']) {
   return asAdmin(async (actor) => {
@@ -187,6 +202,9 @@ export async function saveFeedbackRules(patch: Partial<Settings['feedback']>) {
 }
 export async function saveBranding(patch: Pick<Settings['branding'], 'logoWidthIn' | 'logoOffsetXIn' | 'logoTopIn'>) {
   return asAdmin(async (actor) => void (await updateSetting(actor, 'branding', { logoWidthIn: patch.logoWidthIn, logoOffsetXIn: patch.logoOffsetXIn, logoTopIn: patch.logoTopIn })));
+}
+export async function setNameWithLogo(show: boolean) {
+  return asAdmin(async (actor) => void (await updateSetting(actor, 'branding', { nameWithLogo: show === true })));
 }
 export async function saveMusic(patch: Pick<Settings['music'], 'enabled' | 'playOn' | 'volume'>) {
   return asAdmin(async (actor) => void (await updateSetting(actor, 'music', { enabled: patch.enabled, playOn: patch.playOn, volume: patch.volume })));

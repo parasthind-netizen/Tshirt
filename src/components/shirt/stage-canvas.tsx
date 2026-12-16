@@ -6,7 +6,7 @@ import { luminance } from '@/lib/colour';
 import { createShirtMaterial, shirtGeometry, STUDIO_AMBIENT, STUDIO_LIGHTS } from './model';
 import { createPaper, printFaceReady, type Paper } from './paper';
 import { Cloth, Ribbon, type Glow } from './pieces';
-import { logoUrl, stage } from './store';
+import { brand, stage } from './store';
 
 const FOV = 26;
 const DISTANCE = 110;
@@ -138,7 +138,7 @@ function Traveller({ still, ready, glow }: { still: boolean; ready: Ready; glow:
       s.shownArt = artKey;
     }
     if (!slot.art) {
-      ready.paper.drawFront(slot.colour, logoUrl);
+      ready.paper.drawFront(slot.colour, brand.logo, brand.company);
       ready.paper.drawBack(slot.colour, slot.line);
     }
     colour.set(slot.colour);

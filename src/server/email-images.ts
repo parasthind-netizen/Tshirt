@@ -17,10 +17,10 @@ import { readAsset } from './storage';
 type Inline = { cid: string; filename: string; content: Buffer; contentType: string; contentDisposition: 'inline' };
 
 export async function emailLogo(client: Db = db) {
-  const { portalLogoId } = await getSetting('branding', client);
+  const { portalLogoId, nameWithLogo } = await getSetting('branding', client);
   const asset = portalLogoId ? await client.asset.findUnique({ where: { id: portalLogoId } }) : null;
   if (!asset?.width || !asset.height) return null;
-  return { id: asset.id, src: `cid:logo_${asset.id}`, width: asset.width, height: asset.height };
+  return { id: asset.id, src: `cid:logo_${asset.id}`, width: asset.width, height: asset.height, withName: nameWithLogo };
 }
 
 const W = 1200;

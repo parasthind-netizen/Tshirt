@@ -1,9 +1,10 @@
 import { publishDueChains, remindOpenTurns } from '@/server/chains';
 import { db } from '@/server/db';
-import { generatePendingDesigns } from '@/server/designs';
+import { generatePendingDesigns, releaseAutomatically } from '@/server/designs';
 import { deliverQueuedEmail } from '@/server/email';
 import { buildNextExport } from '@/server/exports';
 import { remindSelections } from '@/server/orders';
+import { inviteEmployees } from '@/server/roster';
 
 async function cleanUp() {
   const now = Date.now();
@@ -44,7 +45,11 @@ await Promise.all([
   every(5, 'scheduled chains', publishDueChains),
   every(15, 'turn reminders', () => remindOpenTurns()),
   every(60, 'selection reminders', () => remindSelections()),
-  every(3, 'design drafts', generatePendingDesigns),
+  every(30, 'invitations', () => inviteEmployees()),
+  every(3, 'design drafts', async () => {
+    await generatePendingDesigns();
+    await releaseAutomatically();
+  }),
   every(3, 'email', deliverQueuedEmail),
   every(3, 'vendor exports', buildNextExport),
   every(3600, 'clean-up', cleanUp),

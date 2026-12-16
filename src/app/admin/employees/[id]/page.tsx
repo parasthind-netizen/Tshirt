@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { EmployeeEditor } from '@/components/admin/employee-editor';
+import { PeopleActions } from '@/components/admin/people-actions';
 import { RawFeedback } from '@/components/admin/raw-feedback';
 import { ReopenSelection } from '@/components/admin/reopen-selection';
 import { Timeline } from '@/components/admin/timeline';
@@ -38,15 +39,17 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
     getSetting('event'), db.department.findMany({ orderBy: { name: 'asc' } }), db.team.findMany({ where: { archived: false }, include: { department: true }, orderBy: { name: 'asc' } }),
     db.activity.findMany({ where: { employeeId: id }, orderBy: { id: 'desc' }, take: 200 }), db.shirtColour.findFirst({ orderBy: [{ active: 'desc' }, { sort: 'asc' }] }),
   ]);
-  if (!e) notFound();
+  if (!e || e.deletedAt) notFound();
   const tz = event.timezone;
   const { order, designSet: set } = e;
   const now = order?.revisions[0];
   const shot = (rev: string, side: string, hex: string) => `/api/mockup/${rev}/${side}?colour=${hex.slice(1).toLowerCase()}`;
   const stillOpen = selectionWindow({ deadline: event.selectionDeadline, reopened: false, status: order?.status }).open;
+  // Chains from before they were re-enrolled are kept for teammates, and are not theirs any more.
+  const current = (t: { chain: { publishedAt: Date | null } }) => !t.chain.publishedAt || t.chain.publishedAt >= e.enrolledAt;
   const turns = [
-    ...e.turnsGiven.map((t) => ({ ...t, text: `Gives feedback to ${t.recipient.fullName}` })),
-    ...e.turnsReceived.map((t) => ({ ...t, text: `Receives feedback from ${t.author.fullName}` })),
+    ...e.turnsGiven.filter(current).map((t) => ({ ...t, text: `Gives feedback to ${t.recipient.fullName}` })),
+    ...e.turnsReceived.filter(current).map((t) => ({ ...t, text: `Receives feedback from ${t.author.fullName}` })),
   ];
   return (
     <>
@@ -57,8 +60,10 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
       <Facts className="glass grid grid-cols-2 gap-5 p-5 sm:grid-cols-3 lg:grid-cols-6" items={[
         ['Employee ID', e.employeeCode ?? 'None'], ['Department', e.department?.name ?? 'None'],
         ['Team', <>{e.team?.name ?? 'None'}{e.teamRequests[0] && <Link href="/admin/teams" className="link block text-[0.875rem]">Asked for {e.teamRequests[0].requestedName}</Link>}</>],
-        ['Status', e.active ? <Pill tone="ok">Active</Pill> : <Pill>Inactive</Pill>], ['Registered', e.registeredAt ? formatWhen(e.registeredAt, tz, false) : 'Not yet'], ['Last sign-in', e.user?.lastLoginAt ? formatWhen(e.user.lastLoginAt, tz, false) : 'Never'],
+        ['Status', e.active ? <Pill tone="ok">Active</Pill> : <Pill>Disabled</Pill>], ['Registered', e.registeredAt ? formatWhen(e.registeredAt, tz, false) : 'Not yet'], ['Last sign-in', e.user?.lastLoginAt ? formatWhen(e.user.lastLoginAt, tz, false) : 'Never'],
       ]} />
+
+      <div className="mt-4"><PeopleActions people={[{ id, name: e.fullName, active: e.active }]} afterDelete="/admin/employees" /></div>
 
       <section className="mt-9">
         <h2 className="mb-3">Chosen T-shirt</h2>

@@ -25,6 +25,8 @@ export const designSpecSchema = z.object({
   }),
   // Front logo position for this design only; null follows Branding & Music.
   logo: z.object({ widthIn: z.number().min(1).max(14), offsetXIn: z.number().min(-7).max(7), topIn: z.number().min(0).max(18) }).nullable(),
+  // Words printed on the front, under the logo or instead of it. Up to three lines.
+  frontText: z.object({ text: z.string().trim().min(1, 'Type the front text').max(80), font: z.enum(['display', 'label', 'serif', 'serifItalic']), onDark: hex, onLight: hex, logo: z.boolean().default(false) }).nullable().default(null),
   backArtwork: assetPair.nullable(),
   frontArtwork: assetPair.nullable(),
 });

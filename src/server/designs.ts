@@ -1,4 +1,4 @@
-import { specFromTemplate } from '@/lib/design-defaults';
+import { frontSpec, specFromTemplate } from '@/lib/design-defaults';
 import { LAYOUTS, designSpecSchema, type DesignSpec, type Issue } from '@/lib/design-spec';
 import { log, SYSTEM, type Actor } from './activity';
 import { renderDesign, type RenderContext } from './art/render';
@@ -14,8 +14,8 @@ const hasErrors = (value: unknown) => parseIssues(value).some((i) => i.level ===
 
 /** The admin's three default designs, filled with the feedback this person received. */
 async function draftSpecs(answers: Answer[], name: string, team: string): Promise<DesignSpec[]> {
-  const { design1, design2, design3 } = await getSetting('designDefaults');
-  return [design1, design2, design3].map((t) => specFromTemplate(t, answers, { firstName: firstName(name), team }));
+  const { design1, design2, design3, front } = await getSetting('designDefaults');
+  return [design1, design2, design3].map((t) => specFromTemplate(t, answers, { firstName: firstName(name), team }, front));
 }
 
 export async function renderContext(): Promise<RenderContext> {
@@ -44,7 +44,9 @@ async function addRevision(tx: Tx, designId: string, frozen: Frozen, actor: Acto
 export async function generateDesigns(chainId: string) {
   const chain = await db.chain.findUniqueOrThrow({ where: { id: chainId }, include: { team: true } });
   if (chain.status !== 'COMPLETE') throw new AppError('The chain must be complete before designs are generated.');
-  const feedback = await db.feedback.findMany({ where: { current: true, turn: { chainId, status: 'SUBMITTED' } }, include: { recipient: true } });
+  const feedback = (await db.feedback.findMany({ where: { current: true, turn: { chainId, status: 'SUBMITTED' } }, include: { recipient: true } }))
+    // Someone who started over, or left, gets nothing from an old chain.
+    .filter((f) => !f.recipient.deletedAt && chain.publishedAt && f.recipient.enrolledAt <= chain.publishedAt);
   for (const entry of feedback) {
     const existing = await db.designSet.findUnique({ where: { employeeId: entry.recipientId } });
     if (existing?.feedbackId === entry.id) continue;
@@ -56,7 +58,8 @@ export async function generateDesigns(chainId: string) {
     }
     const frozen = await Promise.all((await draftSpecs(entry.answers as Answer[], entry.recipient.fullName, chain.team.name)).map(freeze));
     await db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "Employee" WHERE id = ${entry.recipientId} FOR UPDATE`;
+      const [person] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Employee" WHERE id = ${entry.recipientId} AND "enrolledAt" <= ${chain.publishedAt} FOR UPDATE`;
+      if (!person) return;
       const now = await tx.designSet.findUnique({ where: { employeeId: entry.recipientId }, include: { designs: true } });
       if (now?.feedbackId === entry.id || (now && now.status !== 'DRAFT')) return;
       const set = now
@@ -162,9 +165,53 @@ export async function refreshDrafts(actor: Actor) {
   return designs.length;
 }
 
-/** Redraw every unapproved set from the current default designs. Approved and released sets are left alone. */
-export async function applyDefaults(actor: Actor) {
-  const sets = await db.designSet.findMany({ where: { status: 'DRAFT' }, select: { id: true } });
-  for (const set of sets) await regenerateSet(actor, set.id);
+/** Redraw only the front. Backs stay as they are, including anything edited by hand. */
+async function applyFront(actor: Actor, setId: string) {
+  const front = frontSpec((await getSetting('designDefaults')).front);
+  const set = await db.designSet.findUniqueOrThrow({ where: { id: setId }, include: { designs: { include: { currentRevision: true, approvedRevision: true } } } });
+  // For a set that is already approved, build on what was approved, so unfinished edits are not published along with the front.
+  const frozen = await Promise.all(set.designs.map((d) => freeze({ ...designSpecSchema.parse((d.approvedRevision ?? d.currentRevision)!.spec), ...front })));
+  await db.$transaction(async (tx) => {
+    for (const [i, design] of set.designs.entries()) await addRevision(tx, design.id, frozen[i], actor, 'Updated to the default front design');
+    await log(tx, actor, { action: 'design.front_applied', summary: 'Changed the front to the default front design', employeeId: set.employeeId, entity: ['DesignSet', setId] });
+  });
+}
+
+/**
+ * Bring existing designs up to date with the defaults, for everyone who has not ordered a shirt yet.
+ * Sets that employees can already see are approved again straight away. Ordered shirts never change.
+ */
+export async function applyDefaults(actor: Actor, part: 'front' | 'all' = 'all') {
+  const sets = await db.designSet.findMany({ where: { employee: { order: null } }, select: { id: true, status: true } });
+  const one = async (set: (typeof sets)[number]) => {
+    await (part === 'front' ? applyFront(actor, set.id) : regenerateSet(actor, set.id));
+    if (set.status === 'DRAFT') return;
+    const designs = await db.design.findMany({ where: { setId: set.id }, select: { currentRevisionId: true } });
+    // A print problem leaves the approved version in place and the new one waiting for an admin.
+    await approveSet(actor, set.id, designs.map((d) => d.currentRevisionId!)).catch(ignoreAppError);
+  };
+  for (let i = 0; i < sets.length; i += 4) await Promise.all(sets.slice(i, i + 4).map(one));
   return sets.length;
+}
+
+const ignoreAppError = (error: unknown) => {
+  if (!(error instanceof AppError)) throw error;
+};
+
+/** With automatic release on, every set that can be printed goes to its employee without waiting for an admin. */
+export async function releaseAutomatically() {
+  if (!(await getSetting('release')).auto) return 0;
+  const waiting = await db.designSet.findMany({ where: { status: { not: 'RELEASED' } }, include: { designs: { include: { currentRevision: { select: { id: true, issues: true } } } } } });
+  let released = 0;
+  for (const set of waiting) {
+    if (set.designs.length !== 3 || set.designs.some((d) => !d.currentRevision || hasErrors(d.currentRevision.issues))) continue;
+    try {
+      if (set.status === 'DRAFT') await approveSet(SYSTEM, set.id, set.designs.map((d) => d.currentRevision!.id));
+      released += await releaseSets(SYSTEM, [set.id]);
+    } catch (error) {
+      // Someone is editing it right now. The next round picks it up.
+      ignoreAppError(error);
+    }
+  }
+  return released;
 }

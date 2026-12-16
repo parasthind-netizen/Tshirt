@@ -17,12 +17,12 @@ export default async function PortalLayout({ children }: { children: ReactNode }
   const config = music.enabled && music.assetId ? { src: `/api/music?v=${music.assetId}`, volume: music.volume, playOn: music.playOn } : null;
   return (
     <MusicProvider config={config}>
-      <Backdrop logo={branding.portalLogoId} />
+      <Backdrop logo={branding.portalLogoId} company={event.companyName} />
       <SmoothScroll />
       <div className="portal-shell">
         <a href="#main" className="btn btn-primary sr-only !fixed left-4 top-4 z-50 focus:not-sr-only">Skip to content</a>
         <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-center justify-between gap-3 px-4 pt-4 sm:px-6 [&>*]:pointer-events-auto">
-          <Link href="/portal" aria-label="Event home" className="pill-bar h-13 max-w-[45vw] !px-5"><Brand hasLogo={branding.portalLogoId} className="h-6" /></Link>
+          <Link href="/portal" aria-label="Event home" className="pill-bar h-13 max-w-[52vw] !px-4"><Brand logo={branding.portalLogoId} name={branding.nameWithLogo} company={event.companyName} className="h-6" /></Link>
           <div className="pill-bar h-13 gap-1"><MusicControls /><SignOut compact /></div>
         </header>
         <nav aria-label="Main" className="dock fixed inset-x-0 bottom-0 z-30 flex justify-center px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:bottom-auto md:top-4 md:pb-0 md:[pointer-events:none]">
@@ -33,9 +33,10 @@ export default async function PortalLayout({ children }: { children: ReactNode }
             {user.role === 'ADMIN' && <DockLink href="/admin" icon={<Settings2 aria-hidden />}>Admin</DockLink>}
           </div>
         </nav>
-        <main id="main" className="mx-auto max-w-7xl px-5 pb-36 pt-24 sm:px-8 md:pb-24">{children}</main>
+        <main id="main" className="mx-auto max-w-7xl px-5 pb-16 pt-24 sm:px-8">{children}</main>
+        <footer className="mx-auto max-w-7xl px-5 pb-32 sm:px-8 md:pb-10"><p className="flex flex-wrap justify-between gap-x-6 gap-y-1 border-t border-line pt-5 text-[0.925rem] text-muted"><span className="font-semibold text-ink">{event.companyName}</span><span>{event.title}</span></p></footer>
       </div>
-      <Welcome title={event.title} heading={event.welcomeHeading} body={event.welcomeBody} name={user.name.split(' ')[0]} />
+      <Welcome logo={branding.portalLogoId} nameWithLogo={branding.nameWithLogo} company={event.companyName} title={event.title} heading={event.welcomeHeading} body={event.welcomeBody} greeting={event.greeting} aloud={event.greetingAloud} name={user.name.split(' ')[0]} />
     </MusicProvider>
   );
 }

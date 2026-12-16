@@ -19,13 +19,16 @@ const Panel = ({ title, hint, children, onSave, button = 'Save', pending }: { ti
 const numbers = (text: string) => text.split(/[,\s]+/).filter(Boolean).map(Number);
 
 export function EventIdentity({ event }: { event: Settings['event'] }) {
-  const [form, setForm] = useState({ title: event.title, welcomeHeading: event.welcomeHeading, welcomeBody: event.welcomeBody, background: event.background, accent: event.accent });
+  const [form, setForm] = useState({ companyName: event.companyName, title: event.title, welcomeHeading: event.welcomeHeading, welcomeBody: event.welcomeBody, greeting: event.greeting, greetingAloud: event.greetingAloud, background: event.background, accent: event.accent });
   const { act, pending } = useAction();
   return (
     <Panel title="Event" pending={pending} button="Save event" onSave={() => act(() => saveEvent(form), { success: 'Event saved.' })}>
+      <Field label="Company name" hint="Shown on the site, in the footer of every email, and on vendor files.">{(p) => <input {...p} className="input" value={form.companyName} onChange={(e) => setForm({ ...form, companyName: e.target.value })} maxLength={80} required />}</Field>
       <Field label="Event name">{(p) => <input {...p} className="input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} maxLength={80} required />}</Field>
       <Field label="Welcome headline">{(p) => <input {...p} className="input" value={form.welcomeHeading} onChange={(e) => setForm({ ...form, welcomeHeading: e.target.value })} maxLength={100} required />}</Field>
       <Field label="Welcome text">{(p) => <textarea {...p} className="input" rows={4} value={form.welcomeBody} onChange={(e) => setForm({ ...form, welcomeBody: e.target.value })} maxLength={600} />}</Field>
+      <Field label="What the welcome doll says" hint="{{first_name}}, {{company_name}} and {{event_title}} are filled in. Leave it empty to hide the doll.">{(p) => <textarea {...p} className="input" rows={4} value={form.greeting} onChange={(e) => setForm({ ...form, greeting: e.target.value })} maxLength={300} />}</Field>
+      <label className="!mt-3 flex items-start gap-3"><input type="checkbox" className="check mt-0.5" checked={form.greetingAloud} onChange={(e) => setForm({ ...form, greetingAloud: e.target.checked })} /><span>She says it aloud<span className="hint block">In the voice of each person’s own phone or computer, once after they sign in.</span></span></label>
       <div className="flex flex-wrap gap-6">
         <Field label="Background">{(p) => <input {...p} type="color" className="input" value={form.background} onChange={(e) => setForm({ ...form, background: e.target.value })} />}</Field>
         <Field label="Accent">{(p) => <input {...p} type="color" className="input" value={form.accent} onChange={(e) => setForm({ ...form, accent: e.target.value })} />}</Field>
@@ -43,7 +46,7 @@ export function DatesForm({ event, orders }: { event: Settings['event']; orders:
   const date = (key: keyof typeof form, label: string, hint?: string) => <Field label={label} hint={hint}>{(p) => <input {...p} type="datetime-local" className="input" value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />}</Field>;
   return (
     <Panel title="Dates" pending={pending} button="Save dates" onSave={() => act(() => saveEvent({ timezone: tz, startsAt: fromLocalInput(form.startsAt, tz), endsAt: fromLocalInput(form.endsAt, tz), selectionDeadline: fromLocalInput(form.selectionDeadline, tz) }), { success: 'Dates saved.' })}>
-      <div className="grid gap-5 sm:grid-cols-2">{date('startsAt', 'Event starts')}{date('endsAt', 'Event ends')}</div>
+      <div className="grid gap-5 sm:grid-cols-2">{date('startsAt', 'Event starts', 'Invitation emails go out then, if you switch them on under Email & Templates.')}{date('endsAt', 'Event ends')}</div>
       {date('selectionDeadline', 'T-shirt order cutoff', `Employees can change their shirt until then.${orders ? ` ${orders} submitted ${orders === 1 ? 'order is' : 'orders are'} kept either way.` : ''}`)}
       <Field label="Time zone">{(p) => <select {...p} className="input" value={tz} onChange={(e) => setTz(e.target.value)}>{zones.map((z) => <option key={z}>{z}</option>)}</select>}</Field>
     </Panel>

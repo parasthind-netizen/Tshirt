@@ -21,7 +21,7 @@ export default async function Branding() {
       <PageHead title="Branding & Music" />
       <div className="grid items-start gap-6 xl:grid-cols-2">
         <div className="space-y-6"><EventIdentity event={event} /><DatesForm event={event} orders={orders} /></div>
-        <div className="space-y-6"><LogoPanel logo={asset(branding.portalLogoId)} /><MusicPanel key={music.assetId ?? 'none'} track={asset(music.assetId)} initial={{ enabled: music.enabled, playOn: music.playOn, volume: music.volume }} /></div>
+        <div className="space-y-6"><LogoPanel logo={asset(branding.portalLogoId)} nameWithLogo={branding.nameWithLogo} company={event.companyName} /><MusicPanel key={music.assetId ?? 'none'} track={asset(music.assetId)} initial={{ enabled: music.enabled, playOn: music.playOn, volume: music.volume }} /></div>
         <div className="xl:col-span-2">
           <PrintLogoPanel dark={asset(branding.printLogoOnDarkId)} light={asset(branding.printLogoOnLightId)} colours={colours} print={print} drafts={drafts} released={released} initial={{ logoWidthIn: branding.logoWidthIn, logoOffsetXIn: branding.logoOffsetXIn, logoTopIn: branding.logoTopIn }} />
         </div>

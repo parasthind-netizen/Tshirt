@@ -3,6 +3,7 @@ import { DEFAULT_COLOURS, designSpecSchema, type DesignSpec } from './design-spe
 
 /** Where a line of shirt text comes from: an answer from the feedback form, or wording set by an admin. */
 export const TEXT_SOURCES = { headline: 'Main line from feedback', strength: 'Strength from feedback', example: 'Example from feedback', fixed: 'Same text for everyone', none: 'Leave empty' } as const;
+const DEFAULT_PAIR = designSpecSchema.shape.colours.shape.onDark.shape.ink;
 const source = z.enum(['headline', 'strength', 'example', 'fixed', 'none']);
 
 export const designTemplateSchema = z
@@ -21,6 +22,31 @@ export const designTemplateSchema = z
   .refine((t) => t.layout === 'artwork' || t.headlineFrom !== 'fixed' || t.headlineText, 'Type the headline that everyone gets, or take it from feedback.')
   .refine((t) => t.layout !== 'artwork' || t.backArtwork?.onDarkId || t.backArtwork?.onLightId, 'Upload the back artwork first, or choose a built-in layout.');
 export type DesignTemplate = z.infer<typeof designTemplateSchema>;
+
+/** The one front design everybody's shirt starts with. */
+export const frontTemplateSchema = z
+  .object({
+    kind: z.enum(['logoText', 'logo', 'text', 'artwork']),
+    text: z.string().max(80),
+    font: designSpecSchema.shape.font,
+    onDark: DEFAULT_PAIR,
+    onLight: DEFAULT_PAIR,
+    // Null follows the logo placement under Branding & Music. Uploaded artwork without a placement fills the print area.
+    placement: designSpecSchema.shape.logo,
+    artwork: designSpecSchema.shape.frontArtwork,
+  })
+  .refine((f) => (f.kind !== 'text' && f.kind !== 'logoText') || f.text.trim(), 'Type the text for the front.')
+  .refine((f) => f.kind !== 'artwork' || f.artwork?.onDarkId || f.artwork?.onLightId, 'Upload the front artwork first, or choose another front design.');
+export type FrontTemplate = z.infer<typeof frontTemplateSchema>;
+export const FRONT_KINDS = { logoText: 'Logo and company name', logo: 'Company logo', text: 'Text', artwork: 'Uploaded artwork' } as const;
+export const ORIGINAL_FRONT: FrontTemplate = { kind: 'logoText', text: 'Techsara\nConsulting Pvt Ltd', font: 'display', onDark: DEFAULT_COLOURS.onDark.ink, onLight: DEFAULT_COLOURS.onLight.ink, placement: null, artwork: null };
+
+/** The front part of a design. The back is left to the caller. */
+export const frontSpec = (f: FrontTemplate): Pick<DesignSpec, 'logo' | 'frontText' | 'frontArtwork'> => ({
+  logo: f.placement,
+  frontText: f.kind === 'text' || f.kind === 'logoText' ? { logo: f.kind === 'logoText', text: f.text.trim(), font: f.font, onDark: f.onDark, onLight: f.onLight } : null,
+  frontArtwork: f.kind === 'artwork' ? f.artwork : null,
+});
 
 const base = {
   font: 'display', headlineText: '', supportText: '', footer: '{{first_name}} · {{team_name}}', colours: DEFAULT_COLOURS, placement: { xIn: 0, yIn: 0, scale: 1 }, backArtwork: null,
@@ -44,7 +70,7 @@ export function excerpt(text: string, max: number) {
 const ROOM = { quote: [90, 110], stack: [60, 70], badge: [80, 40], artwork: [90, 110] } as const;
 
 /** Turn an admin's default design into one person's design, using only the feedback that person received. */
-export function specFromTemplate(t: DesignTemplate, answers: { role: string; value: string }[], person: { firstName: string; team: string }): DesignSpec {
+export function specFromTemplate(t: DesignTemplate, answers: { role: string; value: string }[], person: { firstName: string; team: string }, front: FrontTemplate): DesignSpec {
   const usable = answers.filter((a) => a.role !== 'none' && a.value);
   const by = (role: string) => usable.find((a) => a.role === role)?.value;
   const headline = by('headline') ?? by('strength') ?? usable[0]?.value ?? '';
@@ -56,7 +82,7 @@ export function specFromTemplate(t: DesignTemplate, answers: { role: string; val
   const support = pick(t.supportFrom, t.supportText, supportRoom);
   const footer = t.footer.replace(/\{\{\s*first_name\s*\}\}/g, person.firstName).replace(/\{\{\s*team_name\s*\}\}/g, person.team);
   return {
-    layout: t.layout, font: t.font, colours: t.colours, placement: t.placement, backArtwork: t.backArtwork, logo: null, frontArtwork: null,
+    layout: t.layout, font: t.font, colours: t.colours, placement: t.placement, backArtwork: t.backArtwork, ...frontSpec(front),
     // A question set without every role can yield the same words twice; print them once.
     text: { headline: main, support: support === main ? '' : support, footer: [...footer].slice(0, 60).join('') },
   };

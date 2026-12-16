@@ -1,20 +1,21 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ReleaseAll } from '@/components/admin/release-all';
+import { AutoRelease, ReleaseAll } from '@/components/admin/release-all';
 import { Live } from '@/components/portal/live';
 import { Empty, PageHead, Pill } from '@/components/ui/bits';
 import { db } from '@/server/db';
 import { parseIssues } from '@/server/designs';
 import { requireAdmin } from '@/server/session';
+import { getSetting } from '@/server/settings';
 
 export const metadata: Metadata = { title: 'Designs' };
 const RANK = { DRAFT: 0, APPROVED: 1, RELEASED: 2 };
 
 export default async function Designs() {
   await requireAdmin();
-  const [sets, colour] = await Promise.all([
+  const [sets, colour, { auto }] = await Promise.all([
     db.designSet.findMany({ include: { employee: { include: { team: true, order: true } }, designs: { include: { currentRevision: true }, orderBy: { slot: 'asc' } } } }),
-    db.shirtColour.findFirst({ orderBy: [{ active: 'desc' }, { sort: 'asc' }] }),
+    db.shirtColour.findFirst({ orderBy: [{ active: 'desc' }, { sort: 'asc' }] }), getSetting('release'),
   ]);
   const hex = (colour?.hex ?? '#1b2a4a').slice(1).toLowerCase();
   const view = sets.map((s) => ({
@@ -24,7 +25,8 @@ export default async function Designs() {
   return (
     <>
       <Live />
-      <PageHead title="Designs" actions={approved > 0 && <ReleaseAll count={approved} />}>Each person gets three, made from the feedback they received. They see them only after you release the set.</PageHead>
+      <PageHead title="Designs" actions={!auto && approved > 0 && <ReleaseAll count={approved} />}>Each person gets three, made from the feedback they received, and picks one to print.</PageHead>
+      <AutoRelease on={auto} waiting={sets.filter((s) => s.status !== 'RELEASED').length} />
       {view.length ? (
         <ul className="grid gap-5 md:grid-cols-2 2xl:grid-cols-3">
           {view.map((s) => (

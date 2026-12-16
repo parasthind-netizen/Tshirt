@@ -1,16 +1,16 @@
 'use client';
 import { Pause, Play } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { previewDesign, refreshDrafts, saveBranding, saveMusic, uploadLogo, uploadMusic } from '@/app/actions/admin';
+import { previewDesign, refreshDrafts, saveBranding, saveMusic, setNameWithLogo, uploadLogo, uploadMusic } from '@/app/actions/admin';
 import { FileInput } from '@/components/admin/file-input';
 import { Field, Notice } from '@/components/ui/bits';
 import { useAction } from '@/components/ui/use-action';
 import { DEFAULT_COLOURS, type DesignSpec, type Issue } from '@/lib/design-spec';
 
-type Asset = { id: string; name: string; width: number | null; height: number | null } | null;
+export type Asset = { id: string; name: string; width: number | null; height: number | null } | null;
 const IMAGES = '.png,.jpg,.jpeg,.webp,.svg';
 
-function LogoSlotField({ slot, label, hint, asset, backdrop }: { slot: 'portalLogoId' | 'printLogoOnDarkId' | 'printLogoOnLightId'; label: string; hint: string; asset: Asset; backdrop: string }) {
+export function LogoSlotField({ slot, label, hint, asset, backdrop }: { slot: 'portalLogoId' | 'printLogoOnDarkId' | 'printLogoOnLightId'; label: string; hint: string; asset: Asset; backdrop: string }) {
   const { act, pending } = useAction();
   return (
     <div>
@@ -26,11 +26,16 @@ function LogoSlotField({ slot, label, hint, asset, backdrop }: { slot: 'portalLo
   );
 }
 
-export function LogoPanel({ logo }: { logo: Asset }) {
+export function LogoPanel({ logo, nameWithLogo, company }: { logo: Asset; nameWithLogo: boolean; company: string }) {
+  const { act, pending } = useAction();
   return (
     <section className="glass p-5 sm:p-6">
       <h2 className="mb-4">Site logo</h2>
       <LogoSlotField slot="portalLogoId" label="Logo for the website" hint="Shown on the sign-in page and employee dashboard. A light logo on a transparent background works best." asset={logo} backdrop="var(--bg)" />
+      <label className="mt-5 flex items-start gap-3 border-t border-line pt-5">
+        <input type="checkbox" className="check mt-0.5" checked={nameWithLogo} disabled={pending} onChange={(e) => act(() => setNameWithLogo(e.target.checked), { success: e.target.checked ? 'The name now shows beside the logo.' : 'Only the logo shows now.' })} />
+        <span>Show “{company}” beside the logo<span className="hint block">On the site and in emails. Turn it off if your logo already includes the name.</span></span>
+      </label>
     </section>
   );
 }
@@ -82,7 +87,7 @@ export function PrintLogoPanel({ dark, light, colours, print, drafts, released, 
   useEffect(() => {
     const id = ++request.current;
     const spec: DesignSpec = {
-      layout: 'quote', font: 'display', text: { headline: 'Preview', support: '', footer: '' }, colours: DEFAULT_COLOURS, placement: { xIn: 0, yIn: 0, scale: 1 },
+      layout: 'quote', font: 'display', text: { headline: 'Preview', support: '', footer: '' }, frontText: null, colours: DEFAULT_COLOURS, placement: { xIn: 0, yIn: 0, scale: 1 },
       logo: { widthIn: form.logoWidthIn, offsetXIn: form.logoOffsetXIn, topIn: form.logoTopIn }, backArtwork: null, frontArtwork: null,
     };
     const timer = setTimeout(async () => {
@@ -97,11 +102,11 @@ export function PrintLogoPanel({ dark, light, colours, print, drafts, released, 
   return (
     <section className="glass p-5 sm:p-6">
       <h2>Print logo</h2>
-      <p className="hint mt-1">Printed on the front of every T-shirt, inside a {print.frontWidthIn} × {print.frontHeightIn} in area.</p>
+      <p className="hint mt-1">Used when the front design under T-shirt Defaults is the company logo, inside a {print.frontWidthIn} × {print.frontHeightIn} in area.</p>
       <div className="mt-5 grid gap-7 lg:grid-cols-[1fr_1fr_1.15fr]">
         <div className="space-y-6">
           <LogoSlotField slot="printLogoOnDarkId" label="For dark shirts" hint="A light logo. Use SVG or a PNG at least 2,000 px wide." asset={dark} backdrop="#1b2a4a" />
-          <LogoSlotField slot="printLogoOnLightId" label="For light shirts" hint="A dark logo. If you upload only one, it’s used on every shirt." asset={light} backdrop="#f7f8fa" />
+          <LogoSlotField slot="printLogoOnLightId" label="For light shirts" hint="A dark logo. Without one, the shape of your other logo is printed in a dark colour." asset={light} backdrop="#f7f8fa" />
         </div>
         <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void act(() => saveBranding(form), { success: 'Logo placement saved.' }); }}>
           {slider('Width', 'logoWidthIn', 1, 14)}{slider('Left to right', 'logoOffsetXIn', -7, 7)}{slider('From the top of the print area', 'logoTopIn', 0, 18)}

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { HEX, contrast } from './colour';
-import { designTemplateSchema, ORIGINAL_TEMPLATES } from './design-defaults';
+import { designTemplateSchema, frontTemplateSchema, ORIGINAL_FRONT, ORIGINAL_TEMPLATES } from './design-defaults';
 
 const hex = z.string().regex(HEX, 'Use a 6-digit hex colour such as #a9dcff');
 const iso = z.iso.datetime().nullable();
@@ -23,11 +23,15 @@ export const TEXT_COLOUR = '#eaf4ff';
 
 export const settingsSchemas = {
   event: z.object({
+    companyName: z.string().trim().min(2, 'Enter the company name').max(80).default('Techsara Consulting Pvt Ltd'),
     title: z.string().trim().min(2).max(80).default('Techsara Feedback Chain & T-Shirt Reveal'),
     welcomeHeading: z.string().trim().min(2).max(100).default('Good words, worn well'),
     welcomeBody: z.string().trim().max(600).default(
       'Tell one teammate what they do brilliantly. Someone is doing the same for you, and their words become your T-shirt.',
     ),
+    // Said by the doll on the welcome screen. A blank line starts a smaller second paragraph.
+    greeting: z.string().trim().max(300).default('Hey! Welcome {{first_name}} to {{company_name}} {{event_title}} Event.\n\nClick on the “Enter event” button to participate.'),
+    greetingAloud: z.boolean().default(true),
     startsAt: iso.default(null),
     endsAt: iso.default(null),
     selectionDeadline: iso.default(null),
@@ -64,6 +68,8 @@ export const settingsSchemas = {
   }),
   branding: z.object({
     portalLogoId: z.string().nullable().default(null),
+    // Off for logos that already spell out the company name.
+    nameWithLogo: z.boolean().default(true),
     printLogoOnDarkId: z.string().nullable().default(null),
     printLogoOnLightId: z.string().nullable().default(null),
     logoWidthIn: z.number().min(1).max(14).default(4),
@@ -79,10 +85,13 @@ export const settingsSchemas = {
   // One key per design, so the activity log names the design that changed.
   // prefault, not default: defaults must be parsed too, or their key order reads as an edit.
   designDefaults: z.object({
+    front: frontTemplateSchema.prefault(ORIGINAL_FRONT),
     design1: designTemplateSchema.prefault(ORIGINAL_TEMPLATES.design1),
     design2: designTemplateSchema.prefault(ORIGINAL_TEMPLATES.design2),
     design3: designTemplateSchema.prefault(ORIGINAL_TEMPLATES.design3),
   }),
+  /** Whether finished designs go straight to employees, or wait for an admin. */
+  release: z.object({ auto: z.boolean().default(true) }),
   shirtChoice: z
     .object({
       slot: z.number().int().min(1).max(3).nullable().default(null),

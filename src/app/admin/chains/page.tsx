@@ -16,7 +16,7 @@ export default async function Chains() {
   await requireAdmin();
   const [chains, teams, { timezone }] = await Promise.all([
     db.chain.findMany({ include: { team: { include: { department: true } }, turns: { where: { status: { not: 'CANCELLED' } }, include: { author: true, recipient: true }, orderBy: { position: 'asc' } } }, orderBy: { createdAt: 'desc' } }),
-    db.team.findMany({ where: { archived: false, chains: { none: { status: { not: 'CANCELLED' } } } }, include: { department: true, _count: { select: { employees: { where: { active: true } } } } }, orderBy: { name: 'asc' } }),
+    db.team.findMany({ where: { archived: false, chains: { none: { status: { in: ['DRAFT', 'SCHEDULED', 'ACTIVE'] } } }, OR: [{ chains: { none: { status: 'COMPLETE' } } }, { employees: { some: { active: true, designSet: null } } }] }, include: { department: true, employees: { where: { active: true }, select: { designSet: { select: { id: true } } } }, _count: { select: { chains: { where: { status: 'COMPLETE' } } } } }, orderBy: { name: 'asc' } }),
     getSetting('event'),
   ]);
   const now = new Date();
@@ -28,12 +28,12 @@ export default async function Chains() {
       <PageHead title="Feedback Chains">Everyone writes to one teammate and hears from another. One turn is open at a time in each team.</PageHead>
       {teams.length > 0 && (
         <section className="mb-9">
-          <h2 className="mb-3">Teams without a chain</h2>
+          <h2 className="mb-3">Teams that need a chain</h2>
           <ul className="glass divide-y divide-line">
             {teams.map((t) => (
               <li key={t.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
-                <div><p className="font-medium">{t.name}</p><p className="text-[0.9rem] text-muted">{t.department.name}, {t._count.employees} {t._count.employees === 1 ? 'member' : 'members'}</p></div>
-                {t._count.employees >= 2 ? <StartChain teamId={t.id} /> : <p className="hint">Needs at least two members</p>}
+                <div><p className="font-medium">{t.name}</p><p className="text-[0.9rem] text-muted">{t.department.name}, {t.employees.length} {t.employees.length === 1 ? 'member' : 'members'}{t._count.chains > 0 && `. ${t.employees.filter((e) => !e.designSet).length} joined or started over after the last chain`}</p></div>
+                {t.employees.length >= 2 ? <StartChain teamId={t.id} /> : <p className="hint">Needs at least two members</p>}
               </li>
             ))}
           </ul>

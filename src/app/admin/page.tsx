@@ -9,6 +9,7 @@ import { setupCodeOpen } from '@/server/auth';
 import { db } from '@/server/db';
 import { mailMode } from '@/server/email';
 import { overview } from '@/server/overview';
+import { mockupUrl, printList } from '@/server/print-list';
 import { requireAdmin } from '@/server/session';
 import { getSetting } from '@/server/settings';
 
@@ -25,8 +26,8 @@ const Row = ({ href, title, detail }: { href: string; title: string; detail: str
 
 export default async function Overview() {
   await requireAdmin();
-  const [o, event, smtp, branding, setupOpen, recent] = await Promise.all([
-    overview(), getSetting('event'), getSetting('smtp'), getSetting('branding'), setupCodeOpen(), db.activity.findMany({ orderBy: { id: 'desc' }, take: 8, include: { employee: { select: { id: true, fullName: true } } } }),
+  const [o, event, smtp, branding, setupOpen, shirts, recent] = await Promise.all([
+    overview(), getSetting('event'), getSetting('smtp'), getSetting('branding'), setupCodeOpen(), printList(8), db.activity.findMany({ orderBy: { id: 'desc' }, take: 8, include: { employee: { select: { id: true, fullName: true } } } }),
   ]);
   const stats: [label: string, value: string | number, detail: string, href: string, attention?: boolean][] = [
     ['Registered', `${o.registered} of ${o.rostered}`, 'active employees', '/admin/employees?show=unregistered'],
@@ -72,6 +73,23 @@ export default async function Overview() {
           </ul>
         </section>
       )}
+      <section className="mt-9" data-testid="print-list">
+        <div className="mb-3 flex items-baseline justify-between"><h2>Final print list</h2><Link className="link text-[0.925rem]" href="/admin/orders">{o.orders > shirts.length ? `See all ${o.orders}` : 'Open the list'}</Link></div>
+        {shirts.length ? (
+          <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {shirts.map((x) => (
+              <li key={x.id}>
+                <Link href={`/admin/employees/${x.employeeId}`} className="glass block p-4 transition-colors hover:!border-accent/60">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={mockupUrl(x.revisionId, 'back', x.hex)} alt={`Back of ${x.name}’s T-shirt`} width={1360} height={1200} loading="lazy" className="shirt w-full" />
+                  <span className="mt-2 block font-semibold">{x.name}</span>
+                  <span className="block text-[0.9rem] text-muted">Design {x.slot}, {[x.type, `size ${x.size}`, x.colour].filter(Boolean).join(', ')}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        ) : <div className="glass px-5 py-8 text-center text-muted">Shirts appear here once people pick a design and press Submit for Printing.</div>}
+      </section>
       <section className="mt-9">
         <div className="mb-3 flex items-baseline justify-between"><h2>Latest activity</h2><Link className="link text-[0.925rem]" href="/admin/activity">See all</Link></div>
         <div className="glass"><Timeline entries={recent} tz={event.timezone} withPerson /></div>

@@ -19,7 +19,7 @@ export async function portalState(employeeId: string) {
     }),
   ]);
   const turn = await db.chainTurn.findFirst({
-    where: { authorId: employeeId, status: { not: 'CANCELLED' }, chain: { status: { in: ['ACTIVE', 'COMPLETE'] } } }, orderBy: { chain: { publishedAt: 'desc' } },
+    where: { authorId: employeeId, status: { not: 'CANCELLED' }, chain: { status: { in: ['ACTIVE', 'COMPLETE'] }, publishedAt: { gte: employee.enrolledAt } } }, orderBy: { chain: { publishedAt: 'desc' } },
     include: { recipient: true, feedback: { where: { current: true } }, chain: { include: { team: true, turns: { where: { status: { not: 'CANCELLED' } }, orderBy: { position: 'asc' }, include: { author: { select: { id: true, fullName: true } } } } } } },
   });
   const released = employee.designSet?.status === 'RELEASED' ? employee.designSet : null;

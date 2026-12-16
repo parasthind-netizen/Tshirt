@@ -349,12 +349,12 @@ describe('T-shirt defaults', () => {
   });
   it('draws every layout in every lettering without print problems', async () => {
     const { FONTS } = await import('@/lib/design-spec');
-    const { ORIGINAL_TEMPLATES, specFromTemplate } = await import('@/lib/design-defaults');
+    const { ORIGINAL_FRONT, ORIGINAL_TEMPLATES, specFromTemplate } = await import('@/lib/design-defaults');
     const words = [{ role: 'strength', value: 'Calm problem solver' }, { role: 'example', value: 'Walked everyone through the fix.' }, { role: 'headline', value: 'Stays cool when everything is on fire' }];
     const seen = new Set<string>();
     for (const t of Object.values(ORIGINAL_TEMPLATES)) {
       for (const font of Object.keys(FONTS) as (keyof typeof FONTS)[]) {
-        const art = await designs.previewDesign(specFromTemplate({ ...t, font }, words, { firstName: 'Asha', team: 'Sakshi Team' }));
+        const art = await designs.previewDesign(specFromTemplate({ ...t, font }, words, { firstName: 'Asha', team: 'Sakshi Team' }, ORIGINAL_FRONT));
         expect(art.issues.filter((i) => i.level === 'error'), `${t.layout} ${font}`).toEqual([]);
         seen.add(art.backDark);
       }
@@ -383,5 +383,172 @@ describe('T-shirt defaults', () => {
     await orders.saveShirtOptions(admin, { sizes, colours, types: [{ id: 'type_round', name: 'Round neck', active: true }] });
     expect(await db.orderRevision.findFirst({ where: { order: { employeeId: people.asha.employeeId } } })).toMatchObject({ shirtType: 'Oversized' });
     expect((await orders.shirtChoices()).types).toMatchObject({ defaultId: 'type_round', list: [{ id: 'type_round' }] });
+  });
+});
+
+describe('automatic release and the print list', () => {
+  const rohanSet = () => db.designSet.findUniqueOrThrow({ where: { employeeId: people.rohan.employeeId }, include: { designs: { orderBy: { slot: 'asc' }, include: { currentRevision: true, approvedRevision: true } } } });
+  type Spec = { layout: string; text: { headline: string }; frontText: { text: string } | null };
+  it('sends printable sets without an admin, and holds back the ones with a problem', async () => {
+    let set = await rohanSet();
+    expect(set.status).toBe('DRAFT');
+    await updateSetting(admin, 'release', { auto: false });
+    expect(await designs.releaseAutomatically()).toBe(0);
+    const good = set.designs[1].currentRevision!.spec as Spec;
+    await designs.saveDesign(admin, set.designs[1].id, { ...good, text: { ...good.text, headline: 'W'.repeat(80) + ' ' + 'M'.repeat(79) } }, set.designs[1].currentRevisionId!);
+    await updateSetting(admin, 'release', { auto: true });
+    expect(await designs.releaseAutomatically()).toBe(0);
+    set = await rohanSet();
+    expect(set.status).toBe('DRAFT');
+    await designs.saveDesign(admin, set.designs[1].id, good, set.designs[1].currentRevisionId!);
+    expect(await designs.releaseAutomatically()).toBe(1);
+    expect(await designs.releaseAutomatically()).toBe(0);
+    expect((await rohanSet()).status).toBe('RELEASED');
+    const message = await db.emailMessage.findFirstOrThrow({ where: { templateKey: 'designs_ready', employeeId: people.rohan.employeeId } });
+    expect(message.subject).toBe('Your T-shirt has been released: submit your final design');
+    expect(message.body).toContain('Submit for Printing');
+  });
+  it('gives everyone who has not ordered the new front, and leaves backs and orders alone', async () => {
+    const { front } = await getSetting('designDefaults');
+    await expect(updateSetting(admin, 'designDefaults', { front: { ...front, kind: 'text', text: ' ' } })).rejects.toThrow(/Type the text/);
+    await expect(updateSetting(admin, 'designDefaults', { front: { ...front, kind: 'artwork' } })).rejects.toThrow(/Upload the front/);
+    await updateSetting(admin, 'designDefaults', { front: { ...front, kind: 'text', text: 'Techsara\n2026' } });
+    const before = await rohanSet();
+    const ordered = await db.orderRevision.findMany({ orderBy: { id: 'asc' } });
+    expect(await designs.applyDefaults(admin, 'front')).toBe(1);
+    const after = await rohanSet();
+    for (const [i, d] of after.designs.entries()) {
+      expect(d.approvedRevisionId).toBe(d.currentRevisionId);
+      expect(d.approvedRevision!.frontDarkId).not.toBe(before.designs[i].approvedRevision!.frontDarkId);
+      expect(d.approvedRevision!.backDarkId).toBe(before.designs[i].approvedRevision!.backDarkId);
+      expect((d.approvedRevision!.spec as Spec).frontText).toMatchObject({ text: 'Techsara\n2026' });
+    }
+    expect(await db.orderRevision.findMany({ orderBy: { id: 'asc' } })).toEqual(ordered);
+  });
+  it('lists every final choice with totals, for admins', async () => {
+    const { printList, printListCsv, printTotals } = await import('@/server/print-list');
+    const list = await printList();
+    expect(list.map((o) => o.name).sort()).toEqual(['Asha Demo', 'Nishtha Demo']);
+    expect((await printTotals()).reduce((sum, g) => sum + g.total, 0)).toBe(2);
+    expect(await printListCsv()).toContain('Asha Demo');
+  });
+});
+
+describe('emails by event time', () => {
+  it('invites unregistered people once, after the start, and only when switched on', async () => {
+    const count = () => db.emailMessage.count({ where: { templateKey: 'invitation' } });
+    await roster.saveEmployee(admin, null, { employeeCode: '77', fullName: 'New Joiner', email: mail('joiner'), departmentName: 'Engineering', teamName: '', active: true });
+    await updateSetting(admin, 'event', { startsAt: new Date(Date.now() - 60_000).toISOString() });
+    await roster.inviteEmployees();
+    expect(await count()).toBe(0);
+    const { TEMPLATES } = await import('@/lib/email-templates');
+    const { subject, body } = TEMPLATES.invitation;
+    await email.saveTemplate(admin, { key: 'invitation', subject, body, enabled: true });
+    await updateSetting(admin, 'event', { startsAt: new Date(Date.now() + 3_600_000).toISOString() });
+    await roster.inviteEmployees();
+    expect(await count()).toBe(0);
+    await updateSetting(admin, 'event', { startsAt: new Date(Date.now() - 60_000).toISOString() });
+    await roster.inviteEmployees();
+    await roster.inviteEmployees();
+    const sent = await db.emailMessage.findMany({ where: { templateKey: 'invitation' }, include: { employee: true } });
+    expect(sent.map((m) => m.employee!.fullName)).toEqual(['New Joiner']);
+  });
+  it('tells people when their shirt arrives', async () => {
+    const order = await db.shirtOrder.findFirstOrThrow({ where: { status: 'ORDERED' } });
+    await orders.setOrderStatus(admin, [order.id], 'RECEIVED');
+    expect(await db.emailMessage.count({ where: { templateKey: 'shirt_received', employeeId: order.employeeId } })).toBe(1);
+  });
+});
+
+describe('re-enroll, disable and delete', () => {
+  const idOf = (name: string) => people[name].employeeId;
+  const exists = (id: string) => db.employee.findUnique({ where: { id } });
+  it('starts one person over without touching teammates', async () => {
+    const { resetImpact, resetPeople } = await import('@/server/people');
+    const ashaSet = await db.designSet.findUniqueOrThrow({ where: { employeeId: idOf('asha') } });
+    const ashaOrder = await db.shirtOrder.findUniqueOrThrow({ where: { employeeId: idOf('asha') }, include: { revisions: true } });
+    const token = (await auth.createSession(db, { id: people.nishtha.id, role: 'EMPLOYEE' })).token;
+    const notes = (await resetImpact([idOf('nishtha')], 'reenroll')).join(' ');
+    expect(notes).toMatch(/register again/);
+    expect(notes).toMatch(/Tell them not to print/);
+    expect(await resetPeople(admin, [idOf('nishtha')], 'reenroll')).toBe(1);
+    expect(await auth.readSession(token)).toBeNull();
+    expect(await exists(idOf('nishtha'))).toMatchObject({ registeredAt: null, active: true, fullName: 'Nishtha Demo' });
+    expect(await db.shirtOrder.count({ where: { employeeId: idOf('nishtha') } })).toBe(0);
+    expect(await db.designSet.count({ where: { employeeId: idOf('nishtha') } })).toBe(0);
+    // Asha's designs come from what Nishtha wrote.
+    expect(await db.designSet.findUnique({ where: { employeeId: idOf('asha') } })).toEqual(ashaSet);
+    expect(await db.shirtOrder.findUnique({ where: { employeeId: idOf('asha') }, include: { revisions: true } })).toEqual(ashaOrder);
+    await designs.generateDesigns(ashaSet.chainId);
+    expect(await db.designSet.count({ where: { employeeId: idOf('nishtha') } })).toBe(0);
+  });
+  it('lets them register again and take part in a new chain', async () => {
+    await unthrottle();
+    await auth.requestRegistrationCode({ fullName: 'Nishtha Demo', email: mail('nishtha'), teamName: 'Sakshi Team' }, '3.3.3.3');
+    const user = await auth.readSession((await auth.verifyCode(mail('nishtha'), codeFor(mail('nishtha')), '3.3.3.3')).token);
+    expect(user!.employeeId).toBe(idOf('nishtha'));
+    people.nishtha = { id: user!.id, name: user!.name, employeeId: user!.employeeId! };
+    expect(await db.emailMessage.count({ where: { employeeId: idOf('nishtha'), templateKey: 'registration_confirmed' } })).toBe(2);
+    const { portalState } = await import('@/server/portal');
+    expect((await portalState(idOf('nishtha'))).turn).toBeNull();
+    const team = await db.team.findFirstOrThrow({ where: { name: 'Sakshi Team' } });
+    const chain = await chains.createChain(admin, team.id);
+    expect(chain.memberOrder).toHaveLength(3);
+    await chains.saveDraft(admin, chain.id, { order: [idOf('nishtha'), idOf('rohan')], turnDurationMinutes: 60, scheduledAt: null });
+    await chains.publishChain(admin, chain.id);
+    expect((await portalState(idOf('nishtha'))).turn).toMatchObject({ status: 'OPEN' });
+  });
+  it('cancels a running chain when someone in it is deleted, and keeps a shell only while it is needed', async () => {
+    const { resetImpact, resetPeople } = await import('@/server/people');
+    expect((await resetImpact([idOf('nishtha')], 'delete')).join(' ')).toMatch(/running Sakshi Team chain is cancelled/);
+    await resetPeople(admin, [idOf('nishtha')], 'delete');
+    expect(await db.chain.count({ where: { status: 'ACTIVE' } })).toBe(0);
+    expect(await exists(idOf('nishtha'))).toMatchObject({ fullName: 'Deleted employee', active: false, employeeCode: null });
+    expect(await roster.exportRoster()).not.toMatch(/Nishtha|Deleted employee/);
+    expect((await roster.previewImport(Buffer.from(`Full Name,Company Email,Department\nNishtha Demo,${mail('nishtha')},Engineering`)))[0].kind).toBe('new');
+    // Once the others go too, nothing of the test round is left.
+    await resetPeople(admin, [idOf('asha'), idOf('rohan')], 'delete');
+    expect([await exists(idOf('nishtha')), await exists(idOf('asha')), await exists(idOf('rohan'))]).toEqual([null, null, null]);
+    expect([await db.chain.count(), await db.feedback.count(), await db.designSet.count(), await db.shirtOrder.count(), await db.exportItem.count()]).toEqual([0, 0, 0, 0, 0]);
+    expect(await db.activity.count({ where: { action: 'employee.deleted' } })).toBe(3);
+  });
+  it('disables and enables sign-in', async () => {
+    const { setPeopleActive } = await import('@/server/people');
+    const meera = await db.user.findUniqueOrThrow({ where: { email: mail('meera') } });
+    const { token } = await auth.createSession(db, meera);
+    expect(await setPeopleActive(admin, [meera.employeeId!], false)).toBe(1);
+    expect(await auth.readSession(token)).toBeNull();
+    await unthrottle();
+    const before = inbox.inbox.length;
+    await auth.requestLoginCode(mail('meera'), '3.3.3.4');
+    expect(inbox.inbox.length).toBe(before);
+    expect(await setPeopleActive(admin, [meera.employeeId!], true)).toBe(1);
+    await unthrottle();
+    await auth.requestLoginCode(mail('meera'), '3.3.3.4');
+    expect(inbox.inbox.length).toBe(before + 1);
+  });
+});
+
+describe('logo on the shirt', () => {
+  it('stays visible on light shirts when only a light logo exists, with the company name under it', async () => {
+    const { saveAsset } = await import('@/server/storage');
+    const white = await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="900" height="900"><path d="M50 250L850 50 550 850z" fill="#fff"/></svg>')).png().toBuffer();
+    const logo = await saveAsset({ kind: 'LOGO', body: white, mime: 'image/png', ext: 'png', width: 900, height: 900 });
+    await updateSetting(admin, 'branding', { portalLogoId: logo.id });
+    const { ORIGINAL_FRONT, ORIGINAL_TEMPLATES, specFromTemplate } = await import('@/lib/design-defaults');
+    const art = await designs.previewDesign(specFromTemplate(ORIGINAL_TEMPLATES.design1, [{ role: 'headline', value: 'Always there' }], { firstName: 'Asha', team: 'Sakshi Team' }, ORIGINAL_FRONT));
+    expect(art.issues.filter((i) => i.level === 'error')).toEqual([]);
+    const { rasterise } = await import('@/server/art/render');
+    const ink = async (svg: string) => {
+      const raw = await sharp(await rasterise(svg, 1200)).ensureAlpha().raw().toBuffer();
+      let [sum, n, low] = [0, 0, 0];
+      for (let i = 0; i < raw.length; i += 4) if (raw[i + 3] > 200) { sum += (raw[i] + raw[i + 1] + raw[i + 2]) / 3; n++; low = Math.floor(i / 4 / 1200); }
+      return { brightness: sum / n, bottom: low };
+    };
+    const [onDark, onLight] = [await ink(art.frontDark), await ink(art.frontLight)];
+    expect(onDark.brightness).toBeGreaterThan(220);
+    expect(onLight.brightness).toBeLessThan(60);
+    // Taller than the logo alone: the name is there too.
+    expect(onDark.bottom).toBeGreaterThan(150 + 200);
   });
 });

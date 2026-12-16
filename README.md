@@ -105,7 +105,7 @@ For S3 file storage instead of the local volume, attach an instance role with [d
 
 ## Before the real event
 
-1. **Branding & Music**: upload the site logo, the print logo for dark and light shirts, and the music track.
+1. **Branding & Music**: upload the site logo, the print logo for dark and light shirts, and the music track. The company name shows beside the logo; switch that off if the logo already spells it out. The greeting of the doll on the welcome screen is edited here too. She says it aloud with a voice built into each person's own device, so no name is sent to a speech service; devices without an English voice show only the text.
 2. **T-shirt Defaults**: set the three default designs, the shirt types, sizes and colours your vendor stocks, and what employees can change.
 3. **Event Settings**: set the order cutoff, and the vendor’s print size and DPI.
 4. **Email & Templates**: save the SMTP server and send a test.
@@ -119,10 +119,13 @@ Set print size and logos before approving designs. Approved artwork is frozen, s
 - **One 3D shirt.** The employee pages share a single 3D scene. Pages mark where the shirt should be and it moves there. Slow computers get a lower resolution, then a still shirt. People who ask for less motion get a still shirt, and devices without 3D get pictures.
 - **Email pictures.** The logo from Branding & Music and the shirt pictures travel inside each email, so they show even when the site is private. With event colours other than the standard navy and ice blue, emails use a plain header instead of the stock banner.
 - **Frozen artwork.** Each design revision stores its own outlined vector sheets. Cards, the confirmation, the 3D texture and vendor files are all made from those same files.
-- **Default designs.** Changes apply to new designs, and to unapproved drafts if you choose Apply. Approved, released and ordered artwork never changes by itself.
+- **Automatic release.** With “Send designs to employees automatically” on (the default), a finished team gets its designs and an email within seconds, and nobody checks the words first. Sets with a print problem wait under Designs. Turn it off to approve and release by hand.
+- **Starting someone over.** Re-enroll removes a person’s account, designs and order, and they register again. Delete also takes them off the roster. A running chain they are in is cancelled for the team. Teammates keep designs made from words that person wrote, so those words stay until nobody’s shirt depends on them. A chain that everybody has left is removed completely.
+- **Default designs.** One front for everyone (logo with company name, logo, text or artwork) and three backs. Without a print logo the site logo is used, and on shirts where it would not show, its shape is printed in one colour. Changes apply to new designs, and to everyone who has not ordered yet if you choose to. Ordered shirts never change by themselves.
 - **Shirt types.** The type is recorded on the order and vendor sheet. Pictures and the 3D reveal always show a round-neck shirt.
 - **Orders.** Every submission is a new order revision. Changing an exported order flags it, and the next ZIP names the revision it replaces. Once marked Ordered, only an admin can reopen it.
 - **Who can read feedback.** Its author, and admins with “Can read feedback”. Each opening is logged. Designs contain excerpts, so any admin can see the printed words.
+- **Automatic emails.** Every step sends one: registration, turn opened, reminders before each deadline, circle complete, T-shirt released, reminders before the order cutoff, order received, and shirt arrived. The invitation to register goes out at the event start, and only after you switch it on, because it reaches everyone on the roster.
 - **Email.** Codes send immediately and are never stored or logged. Event emails are queued, tried up to five times, and sent once. If a send is interrupted and the outcome is unknown, it is marked failed for an admin to retry rather than risk a duplicate.
 - **Printable characters.** The built-in fonts cover Latin scripts. Emoji and other scripts are flagged and block approval; upload artwork for those.
 

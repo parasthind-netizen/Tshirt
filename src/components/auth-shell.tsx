@@ -7,8 +7,8 @@ export async function AuthShell({ title, intro, children }: { title: string; int
   const [event, branding] = await Promise.all([getSetting('event'), getSetting('branding')]);
   return (
     <main className="mx-auto grid min-h-dvh max-w-7xl gap-x-14 px-5 py-6 sm:px-8 lg:grid-cols-[minmax(0,1.2fr)_26rem] lg:grid-rows-[auto_1fr] lg:py-9">
-      <Backdrop logo={branding.portalLogoId} />
-      <div className="lg:col-span-2"><Brand hasLogo={branding.portalLogoId} className="h-8" /></div>
+      <Backdrop logo={branding.portalLogoId} company={event.companyName} />
+      <div className="lg:col-span-2"><Brand full logo={branding.portalLogoId} name={branding.nameWithLogo} company={event.companyName} className="h-9" /></div>
       <section className="flex min-w-0 flex-col max-lg:text-center lg:min-h-0">
         <p className="poster words-in order-2 text-[clamp(2.8rem,min(12.5vw,12svh),4.5rem)] lg:order-none lg:mt-8 lg:text-[clamp(4rem,min(7vw,13svh),7.5rem)]">{event.welcomeHeading}</p>
         <p className="rise order-3 mx-auto mt-3 max-w-md text-muted max-lg:hidden lg:mx-0 lg:mt-4">{event.welcomeBody}</p>
@@ -18,6 +18,7 @@ export async function AuthShell({ title, intro, children }: { title: string; int
         <h1 className="!text-[1.75rem]">{title}</h1>
         {intro && <p className="mt-1.5 text-muted">{intro}</p>}
         <div className="mt-6">{children}</div>
+        {branding.portalLogoId && !branding.nameWithLogo && <p className="hint mt-6 border-t border-line pt-4 text-center">{event.companyName}</p>}
       </section>
     </main>
   );

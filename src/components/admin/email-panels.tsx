@@ -68,7 +68,7 @@ export function SmtpPanel({ initial, hasPassword, eventsOn, testTo }: { initial:
 
 type Saveable = { key: TemplateKey; subject: string; body: string; enabled: boolean };
 
-export function TemplatePanel({ templates, theme, eventTitle, logo }: { templates: Saveable[]; logo: EmailImages['logo']; theme: { background: string; accent: string }; eventTitle: string }) {
+export function TemplatePanel({ templates, theme, eventTitle, logo }: { templates: Saveable[]; logo: EmailImages['logo']; theme: { background: string; accent: string; companyName: string }; eventTitle: string }) {
   const [key, setKey] = useState<TemplateKey>('turn_opened');
   const [drafts, setDrafts] = useState<Partial<Record<TemplateKey, Saveable>>>({});
   const last = useRef<{ field: 'subject' | 'body'; at: number }>({ field: 'body', at: -1 });
@@ -111,7 +111,7 @@ export function TemplatePanel({ templates, theme, eventTitle, logo }: { template
         </div>
         <label className="flex min-h-11 items-center gap-3"><input type="checkbox" className="check" checked={value.enabled} disabled={isOtp(key)} onChange={(e) => set({ enabled: e.target.checked })} />{isOtp(key) ? 'Always on' : 'Send this email'}</label>
       </div>
-      <p className="hint mt-2">Sent when: {meta.when.toLowerCase()}.</p>
+      <p className="hint mt-2">Sent automatically when: {meta.when[0].toLowerCase() + meta.when.slice(1)}.{meta.off && !value.enabled && ' Off for now. Tick “Send this email” and save to switch it on.'}</p>
       <div className="mt-5 grid gap-6 2xl:grid-cols-2">
         <div className="space-y-4">
           <Field label="Subject">{(p) => <input {...p} ref={subject} className="input" maxLength={200} value={value.subject} onChange={(e) => set({ subject: e.target.value })} onSelect={track('subject')} />}</Field>

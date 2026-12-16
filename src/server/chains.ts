@@ -21,7 +21,7 @@ async function lockChain(tx: Tx, id: string) {
 export async function checkOrder(client: Db, teamId: string, order: string[]) {
   const errors: string[] = [];
   const warnings: string[] = [];
-  const people = new Map((await client.employee.findMany({ where: { OR: [{ id: { in: order } }, { teamId }] } })).map((e) => [e.id, e]));
+  const people = new Map((await client.employee.findMany({ where: { OR: [{ id: { in: order } }, { teamId }] }, include: { designSet: { select: { id: true } } } })).map((e) => [e.id, e]));
   if (order.length < 2) errors.push('A chain needs at least two members.');
   if (new Set(order).size !== order.length) errors.push('Each member can appear only once. A repeat could pair someone with themselves.');
   for (const id of order) {
@@ -32,13 +32,16 @@ export async function checkOrder(client: Db, teamId: string, order: string[]) {
     else if (!person.registeredAt) warnings.push(`${person.fullName} has not registered yet. Their turn will wait until they do.`);
   }
   for (const person of people.values()) {
-    if (person.teamId === teamId && person.active && !order.includes(person.id)) warnings.push(`${person.fullName} is in the team but not in this chain, so they will not get a T-shirt design.`);
+    if (person.teamId === teamId && person.active && !person.designSet && !order.includes(person.id)) warnings.push(`${person.fullName} is in the team but not in this chain, so they will not get a T-shirt design.`);
   }
   return { errors, warnings };
 }
 
 export async function shuffledMembers(teamId: string) {
-  const ids = (await db.employee.findMany({ where: { teamId, active: true }, select: { id: true } })).map((e) => e.id);
+  const members = await db.employee.findMany({ where: { teamId, active: true }, select: { id: true, designSet: { select: { id: true } } } });
+  // For a second round, start with the people who still need a shirt. One person alone needs partners, so then take everyone.
+  const fresh = members.filter((m) => !m.designSet);
+  const ids = (fresh.length >= 2 ? fresh : members).map((e) => e.id);
   for (let i = ids.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [ids[i], ids[j]] = [ids[j], ids[i]];
@@ -182,6 +185,7 @@ export async function reopenTurn(actor: Actor, turnId: string) {
       const chain = await lockChain(tx, chainId);
       const turn = chain.turns.find((t) => t.id === turnId);
       if (turn?.status !== 'SUBMITTED' || (chain.status !== 'ACTIVE' && chain.status !== 'COMPLETE')) throw new AppError('Only a submitted turn can be reopened.');
+      if ([turn.author, turn.recipient].some((p) => p.deletedAt || p.enrolledAt > chain.publishedAt!)) throw new AppError('One of these two has started over or left since. Set up a new chain instead.');
       const paused = chain.turns.find((t) => t.status === 'OPEN');
       if (paused) {
         await tx.chainTurn.update({ where: { id: paused.id }, data: { status: 'PENDING', openedAt: null, deadlineAt: null } });

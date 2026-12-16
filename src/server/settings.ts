@@ -9,7 +9,7 @@ export async function getSetting<K extends SettingKey>(key: K, client: Db = db):
 
 const LABELS: Record<SettingKey, string> = {
   event: 'event details', feedback: 'feedback rules', branding: 'logo settings',
-  music: 'background music', print: 'print specification', designDefaults: 'default T-shirt designs', shirtChoice: 'what employees can change', smtp: 'email server',
+  music: 'background music', print: 'print specification', designDefaults: 'default T-shirt designs', shirtChoice: 'what employees can change', release: 'how designs are released', smtp: 'email server',
 };
 
 export async function updateSetting<K extends SettingKey>(actor: Actor, key: K, patch: Partial<Settings[K]>): Promise<Settings[K]> {

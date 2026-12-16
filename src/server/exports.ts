@@ -116,7 +116,7 @@ async function build(batchId: string) {
     }
     await add('orders.csv', strToU8(toCsv(rows)));
     await add('README.txt', strToU8([
-      `Techsara vendor export ${batch.number}`, '',
+      `${(await getSetting('event')).companyName}: vendor export ${batch.number}`, '',
       `Front print area: ${print.frontWidthIn} x ${print.frontHeightIn} in at ${print.dpi} DPI`, `Back print area: ${print.backWidthIn} x ${print.backHeightIn} in at ${print.dpi} DPI`,
       'Print files are full print-area PNGs with a transparent background. Do not crop or resize them.',
       'Colour space: sRGB. Transparent areas show the shirt and must not be printed white.',

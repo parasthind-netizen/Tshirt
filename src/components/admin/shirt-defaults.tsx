@@ -1,12 +1,13 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { applyDesignDefaults, previewDesign, saveDesignDefaults, saveShirtChoice, uploadArtwork } from '@/app/actions/admin';
+import { LogoSlotField, type Asset } from '@/components/admin/branding-panels';
 import { Slider, Swatches } from '@/components/admin/design-controls';
 import { FileInput } from '@/components/admin/file-input';
 import { Field, Notice } from '@/components/ui/bits';
 import { Dialog } from '@/components/ui/dialog';
 import { useAction } from '@/components/ui/use-action';
-import { ORIGINAL_TEMPLATES, specFromTemplate, TEXT_SOURCES, type DesignTemplate } from '@/lib/design-defaults';
+import { FRONT_KINDS, ORIGINAL_FRONT, ORIGINAL_TEMPLATES, specFromTemplate, TEXT_SOURCES, type DesignTemplate, type FrontTemplate } from '@/lib/design-defaults';
 import { FONTS, LAYOUTS, type Issue } from '@/lib/design-spec';
 import type { Settings } from '@/lib/settings-schema';
 
@@ -21,29 +22,86 @@ const SAMPLE = [
   { role: 'headline', value: 'Stays cool when everything is on fire' },
 ];
 
-export function DesignDefaults({ saved, colours, drafts, locked }: { saved: Settings['designDefaults']; colours: Colour[]; drafts: number; locked: number }) {
+type Logos = { dark: Asset; light: Asset; placement: NonNullable<FrontTemplate['placement']> };
+
+function FrontFields({ front, set, logos, tone, pending, act }: { front: FrontTemplate; set: (patch: Partial<FrontTemplate>) => void; logos: Logos; tone: 'onDark' | 'onLight'; pending: boolean; act: ReturnType<typeof useAction>['act'] }) {
+  const place = front.placement ?? logos.placement;
+  const fills = front.kind === 'artwork' && !front.placement;
+  const move = (patch: Partial<typeof place>) => set({ placement: { ...place, ...patch } });
+  const upload = (slot: 'onDarkId' | 'onLightId') => async (data: FormData) => {
+    const r = await act(() => uploadArtwork(data), { refresh: false });
+    if (r) set({ artwork: { onDarkId: null, onLightId: null, ...front.artwork, [slot]: r.data.id } });
+  };
+  return (
+    <>
+      <p className="text-muted">This front goes on all three designs, for everyone.</p>
+      <Field label="Front design">{(p) => <select {...p} className="input" value={front.kind} onChange={(e) => set({ kind: e.target.value as FrontTemplate['kind'] })}>{Object.entries(FRONT_KINDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>}</Field>
+      {(front.kind === 'logo' || front.kind === 'logoText') && (
+        <div className="grid gap-5 sm:grid-cols-2">
+          <LogoSlotField slot="printLogoOnDarkId" label="Logo for dark shirts" hint="A light logo. Transparent PNG at least 2,000 px wide, or SVG." asset={logos.dark} backdrop="#1b2a4a" />
+          <LogoSlotField slot="printLogoOnLightId" label="Logo for light shirts" hint="A dark logo. Without one, the shape of your other logo is printed in a dark colour." asset={logos.light} backdrop="#f7f8fa" />
+        </div>
+      )}
+      {(front.kind === 'text' || front.kind === 'logoText') && (
+        <>
+          <Field label={front.kind === 'logoText' ? 'Company name' : 'Front text'} hint="Up to three lines. Press Enter for a new line.">{(p) => <textarea {...p} className="input" rows={3} maxLength={80} value={front.text} onChange={(e) => set({ text: e.target.value })} placeholder="TECHSARA" />}</Field>
+          <div className="grid gap-5 sm:grid-cols-[1fr_auto]">
+            <Field label="Front lettering">{(p) => <select {...p} className="input" value={front.font} onChange={(e) => set({ font: e.target.value as FrontTemplate['font'] })}>{Object.entries(FONTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>}</Field>
+            <Field label={`Colour on ${tone === 'onLight' ? 'light' : 'dark'} shirts`}>{(p) => <input {...p} type="color" className="input" value={front[tone]} onChange={(e) => set({ [tone]: e.target.value })} />}</Field>
+          </div>
+          <p className="hint">Choose a {tone === 'onLight' ? 'dark' : 'light'} shirt in the preview to set the other colour.</p>
+        </>
+      )}
+      {front.kind === 'artwork' && ([['onDarkId', 'dark'], ['onLightId', 'light']] as const).map(([slot, name]) => (
+        <Field key={slot} label={`Front artwork for ${name} shirts`} hint={front.artwork?.[slot] ? 'Uploaded. Choose a file to replace it.' : 'Transparent PNG or SVG. One file is enough if it reads on every colour.'}>{(p) => <FileInput {...p} accept=".png,.jpg,.jpeg,.webp,.svg" disabled={pending} onFile={upload(slot)} />}</Field>
+      ))}
+      {fills ? (
+        <button type="button" className="btn btn-quiet btn-sm" onClick={() => move({})}>Set the size and position</button>
+      ) : (
+        <>
+          <Slider label="Width" value={place.widthIn} min={1} max={14} step={0.1} unit=" in" onChange={(widthIn) => move({ widthIn })} />
+          <Slider label="Left to right" value={place.offsetXIn} min={-7} max={7} step={0.1} unit=" in" onChange={(offsetXIn) => move({ offsetXIn })} />
+          <Slider label="From the top" value={place.topIn} min={0} max={18} step={0.1} unit=" in" onChange={(topIn) => move({ topIn })} />
+        </>
+      )}
+    </>
+  );
+}
+
+type Tab = 'front' | Key;
+
+export function DesignDefaults({ saved, colours, waiting, ordered, logos }: { saved: Settings['designDefaults']; colours: Colour[]; waiting: number; ordered: number; logos: Logos }) {
   const [form, setForm] = useState(saved);
-  const [key, setKey] = useState<Key>('design1');
+  const [tab, setTab] = useState<Tab>('front');
   const [colourId, setColour] = useState(colours[0]?.id ?? '');
-  const [shot, setShot] = useState<{ back: string; issues: Issue[]; for: string } | null>(null);
+  const [shot, setShot] = useState<{ front: string; back: string; issues: Issue[]; for: string } | null>(null);
   const [confirm, setConfirm] = useState(false);
   const request = useRef(0);
   const { act, pending } = useAction();
+  const onFront = tab === 'front';
+  const key: Key = onFront ? 'design1' : tab;
   const t = form[key];
   const dirty = !same(form, saved);
   const set = (patch: Partial<DesignTemplate>) => setForm((f) => ({ ...f, [key]: { ...f[key], ...patch } }));
+  const setFront = (patch: Partial<FrontTemplate>) => setForm((f) => ({ ...f, front: { ...f.front, ...patch } }));
   const tone = colours.find((c) => c.id === colourId)?.tone === 'LIGHT' ? 'onLight' : 'onDark';
-  const wanted = JSON.stringify([t, colourId]);
+  const wanted = JSON.stringify([t, form.front, colourId, logos]);
 
   useEffect(() => {
     const id = ++request.current;
     const timer = setTimeout(async () => {
-      const r = await previewDesign(specFromTemplate(t, SAMPLE, { firstName: 'Asha', team: 'Sakshi Team' }), colourId).catch(() => null);
-      if (r?.ok && id === request.current) setShot({ back: r.data.back, issues: r.data.issues, for: wanted });
+      const r = await previewDesign(specFromTemplate(t, SAMPLE, { firstName: 'Asha', team: 'Sakshi Team' }, form.front), colourId).catch(() => null);
+      if (r?.ok && id === request.current) setShot({ ...r.data, for: wanted });
     }, 350);
     return () => clearTimeout(timer);
   }, [wanted]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const save = () => act(() => saveDesignDefaults(form), { success: onFront ? 'Front design saved.' : 'Default designs saved.' });
+  const apply = async () => {
+    // Applying uses what is saved, so save whatever is on screen first.
+    if (dirty && !(await save())) return;
+    if (await act(() => applyDesignDefaults(onFront ? 'front' : 'all'), { success: onFront ? 'Everyone who has not ordered now has this front.' : 'Everyone who has not ordered now has these designs.' })) setConfirm(false);
+  };
   const upload = (slot: 'onDarkId' | 'onLightId') => async (data: FormData) => {
     const r = await act(() => uploadArtwork(data), { refresh: false });
     if (r) set({ backArtwork: { onDarkId: null, onLightId: null, ...t.backArtwork, [slot]: r.data.id } });
@@ -54,61 +112,72 @@ export function DesignDefaults({ saved, colours, drafts, locked }: { saved: Sett
       {t[from] === 'fixed' && <input className="input" aria-label={`${label} text`} maxLength={160} value={t[text]} onChange={(e) => set({ [text]: e.target.value })} placeholder="Type the text everyone gets" />}
     </div>
   );
+  // Front and back problems are listed on the tab where they can be fixed.
+  const issues = shot?.issues.filter((i) => /front|logo/.test(i.code) === onFront && (onFront || i.code !== 'one-logo')) ?? [];
+  const people = `${waiting} ${waiting === 1 ? 'person' : 'people'}`;
 
   return (
     <section className="glass p-5 sm:p-6" aria-labelledby="defaults-title">
       <h2 id="defaults-title">Default designs</h2>
-      <p className="hint mt-1">Everyone’s three designs start from these, filled with their own feedback. You can still edit any one person’s design under Designs.</p>
+      <p className="hint mt-1">One front for everybody, and three backs filled with each person’s own feedback. You can still edit any one person’s design under Designs.</p>
       <div className="mt-5 flex flex-wrap gap-2" role="tablist" aria-label="Design to edit">
-        {KEYS.map((k, i) => <button key={k} type="button" role="tab" aria-selected={k === key} className={`btn ${k === key ? 'btn-primary' : 'btn-quiet'}`} onClick={() => setKey(k)}>Design {i + 1}{same(form[k], saved[k]) ? '' : ' (unsaved)'}</button>)}
+        <button type="button" role="tab" aria-selected={onFront} className={`btn ${onFront ? 'btn-primary' : 'btn-quiet'}`} onClick={() => setTab('front')}>Front{same(form.front, saved.front) ? '' : ' (unsaved)'}</button>
+        {KEYS.map((k, i) => <button key={k} type="button" role="tab" aria-selected={k === tab} className={`btn ${k === tab ? 'btn-primary' : 'btn-quiet'}`} onClick={() => setTab(k)}>Back: Design {i + 1}{same(form[k], saved[k]) ? '' : ' (unsaved)'}</button>)}
       </div>
       <div className="mt-6 grid gap-7 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
         <div className="lg:sticky lg:top-6 lg:self-start">
-          <div className="flex flex-wrap items-center justify-between gap-3"><p className="hint">Back, with sample feedback</p><Swatches colours={colours} value={colourId} onChange={setColour} /></div>
+          <div className="flex flex-wrap items-center justify-between gap-3"><p className="hint">{onFront ? 'Front' : 'Back, with sample feedback'}</p><Swatches colours={colours} value={colourId} onChange={setColour} /></div>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          {shot ? <img src={shot.back} alt="Preview of this default design" width={1360} height={1200} className={`shirt mt-2 w-full transition-opacity ${shot.for === wanted ? '' : 'opacity-60'}`} /> : <div className="grid aspect-[1360/1200] place-items-center text-muted">Drawing preview…</div>}
-          <div className="mt-3 space-y-2" aria-live="polite">{shot?.issues.filter((i) => !['placeholder-logo', 'one-logo'].includes(i.code)).map((i) => <Notice key={i.code + i.message} tone={i.level === 'error' ? 'bad' : 'warn'}><p>{i.message}</p></Notice>)}</div>
+          {shot ? <img src={onFront ? shot.front : shot.back} alt="Preview of this default design" width={1360} height={1200} className={`shirt mt-2 w-full transition-opacity ${shot.for === wanted ? '' : 'opacity-60'}`} /> : <div className="grid aspect-[1360/1200] place-items-center text-muted">Drawing preview…</div>}
+          <div className="mt-3 space-y-2" aria-live="polite">{issues.map((i) => <Notice key={i.code + i.message} tone={i.level === 'error' ? 'bad' : 'warn'}><p>{i.code === 'placeholder-logo' && form.front.kind === 'logo' ? 'This is a stand-in wordmark. Upload the company logo, or choose Text or Uploaded artwork.' : i.message}</p></Notice>)}</div>
         </div>
-        <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void act(() => saveDesignDefaults(form), { success: 'Default designs saved.' }); }}>
-          <div className="grid gap-5 sm:grid-cols-2">
-            <Field label="Design style">{(p) => <select {...p} className="input" value={t.layout} onChange={(e) => set({ layout: e.target.value as DesignTemplate['layout'] })}>{Object.entries(LAYOUTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>}</Field>
-            {t.layout !== 'artwork' && <Field label="Lettering">{(p) => <select {...p} className="input" value={t.font} onChange={(e) => set({ font: e.target.value as DesignTemplate['font'] })}>{Object.entries(FONTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>}</Field>}
-          </div>
-          {t.layout === 'artwork' ? (
+        <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+          {onFront ? <FrontFields front={form.front} set={setFront} logos={logos} tone={tone} pending={pending} act={act} /> : (
             <>
-              <Notice tone="accent"><p>Everyone gets this same picture for design {KEYS.indexOf(key) + 1}. It will not include their feedback.</p></Notice>
-              {([['onDarkId', 'dark'], ['onLightId', 'light']] as const).map(([slot, name]) => (
-                <Field key={slot} label={`Artwork for ${name} shirts`} hint={t.backArtwork?.[slot] ? 'Uploaded. Choose a file to replace it.' : 'Transparent PNG or SVG. One file is enough if it reads on every colour.'}>{(p) => <FileInput {...p} accept=".png,.jpg,.jpeg,.webp,.svg" disabled={pending} onFile={upload(slot)} />}</Field>
-              ))}
-            </>
-          ) : (
-            <>
-              {words('Headline', 'headlineFrom', 'headlineText')}
-              {words(t.layout === 'badge' ? 'Top arc' : 'Supporting text', 'supportFrom', 'supportText')}
-              <Field label={t.layout === 'badge' ? 'Bottom arc' : 'Footer'} hint="{{first_name}} and {{team_name}} are filled in for each person.">{(p) => <input {...p} className="input" maxLength={60} value={t.footer} onChange={(e) => set({ footer: e.target.value })} />}</Field>
-              <div>
-                <p className="label">Print colours on {tone === 'onLight' ? 'light' : 'dark'} shirts</p>
-                <div className="flex gap-6">{(['ink', 'accent'] as const).map((k) => <Field key={k} label={k === 'ink' ? 'Main' : 'Accent'}>{(p) => <input {...p} type="color" className="input" value={t.colours[tone][k]} onChange={(e) => set({ colours: { ...t.colours, [tone]: { ...t.colours[tone], [k]: e.target.value } } })} />}</Field>)}</div>
-                <p className="hint mt-1.5">Choose a {tone === 'onLight' ? 'dark' : 'light'} shirt in the preview to set the other pair.</p>
+              <div className="grid gap-5 sm:grid-cols-2">
+                <Field label="Design style">{(p) => <select {...p} className="input" value={t.layout} onChange={(e) => set({ layout: e.target.value as DesignTemplate['layout'] })}>{Object.entries(LAYOUTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>}</Field>
+                {t.layout !== 'artwork' && <Field label="Lettering">{(p) => <select {...p} className="input" value={t.font} onChange={(e) => set({ font: e.target.value as DesignTemplate['font'] })}>{Object.entries(FONTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>}</Field>}
               </div>
+              {t.layout === 'artwork' ? (
+                <>
+                  <Notice tone="accent"><p>Everyone gets this same picture for design {KEYS.indexOf(key) + 1}. It will not include their feedback.</p></Notice>
+                  {([['onDarkId', 'dark'], ['onLightId', 'light']] as const).map(([slot, name]) => (
+                    <Field key={slot} label={`Artwork for ${name} shirts`} hint={t.backArtwork?.[slot] ? 'Uploaded. Choose a file to replace it.' : 'Transparent PNG or SVG. One file is enough if it reads on every colour.'}>{(p) => <FileInput {...p} accept=".png,.jpg,.jpeg,.webp,.svg" disabled={pending} onFile={upload(slot)} />}</Field>
+                  ))}
+                </>
+              ) : (
+                <>
+                  {words('Headline', 'headlineFrom', 'headlineText')}
+                  {words(t.layout === 'badge' ? 'Top arc' : 'Supporting text', 'supportFrom', 'supportText')}
+                  <Field label={t.layout === 'badge' ? 'Bottom arc' : 'Footer'} hint="{{first_name}} and {{team_name}} are filled in for each person.">{(p) => <input {...p} className="input" maxLength={60} value={t.footer} onChange={(e) => set({ footer: e.target.value })} />}</Field>
+                  <div>
+                    <p className="label">Print colours on {tone === 'onLight' ? 'light' : 'dark'} shirts</p>
+                    <div className="flex gap-6">{(['ink', 'accent'] as const).map((k) => <Field key={k} label={k === 'ink' ? 'Main' : 'Accent'}>{(p) => <input {...p} type="color" className="input" value={t.colours[tone][k]} onChange={(e) => set({ colours: { ...t.colours, [tone]: { ...t.colours[tone], [k]: e.target.value } } })} />}</Field>)}</div>
+                    <p className="hint mt-1.5">Choose a {tone === 'onLight' ? 'dark' : 'light'} shirt in the preview to set the other pair.</p>
+                  </div>
+                </>
+              )}
+              <Slider label="Size" value={Math.round(t.placement.scale * 100)} min={30} max={130} step={1} unit="%" onChange={(v) => set({ placement: { ...t.placement, scale: v / 100 } })} />
+              <Slider label="Left to right" value={t.placement.xIn} min={-6} max={6} step={0.1} unit=" in" onChange={(xIn) => set({ placement: { ...t.placement, xIn } })} />
+              <Slider label="Top to bottom" value={t.placement.yIn} min={-8} max={8} step={0.1} unit=" in" onChange={(yIn) => set({ placement: { ...t.placement, yIn } })} />
             </>
           )}
-          <Slider label="Size" value={Math.round(t.placement.scale * 100)} min={30} max={130} step={1} unit="%" onChange={(v) => set({ placement: { ...t.placement, scale: v / 100 } })} />
-          <Slider label="Left to right" value={t.placement.xIn} min={-6} max={6} step={0.1} unit=" in" onChange={(xIn) => set({ placement: { ...t.placement, xIn } })} />
-          <Slider label="Top to bottom" value={t.placement.yIn} min={-8} max={8} step={0.1} unit=" in" onChange={(yIn) => set({ placement: { ...t.placement, yIn } })} />
           <div className="flex flex-wrap gap-3">
-            <button className="btn btn-primary" disabled={!dirty || pending}>Save default designs</button>
-            <button type="button" className="btn btn-quiet" onClick={() => set(ORIGINAL_TEMPLATES[key])}>Reset this design</button>
+            <button className="btn btn-primary" disabled={!dirty || pending}>{onFront ? 'Save front design' : 'Save default designs'}</button>
+            <button type="button" className="btn btn-quiet" onClick={() => (onFront ? setFront(ORIGINAL_FRONT) : set(ORIGINAL_TEMPLATES[key]))}>Reset this design</button>
           </div>
           <div className="border-t border-line pt-5">
-            <p className="text-[0.95rem]">New designs use these automatically.{locked > 0 && ` ${locked} approved or released ${locked === 1 ? 'set stays' : 'sets stay'} as ${locked === 1 ? 'it is' : 'they are'}.`}</p>
-            {drafts > 0 && <button type="button" className="btn btn-quiet mt-3" disabled={dirty || pending} onClick={() => setConfirm(true)}>Apply to {drafts} existing draft {drafts === 1 ? 'set' : 'sets'}</button>}
-            {drafts > 0 && dirty && <p className="hint mt-2">Save first, then apply.</p>}
+            <p className="text-[0.95rem]">New designs use these automatically.{ordered > 0 && ` ${ordered} ordered ${ordered === 1 ? 'shirt stays' : 'shirts stay'} as ${ordered === 1 ? 'it is' : 'they are'}.`}</p>
+            {waiting > 0 && <button type="button" className="btn btn-quiet mt-3 !whitespace-normal text-left" disabled={pending} onClick={() => setConfirm(true)}>{onFront ? 'Use this front for' : 'Use these designs for'} {people} with designs already</button>}
           </div>
         </form>
       </div>
-      <Dialog open={confirm} onClose={() => setConfirm(false)} title="Apply to existing drafts?" footer={<><button type="button" className="btn btn-quiet" onClick={() => setConfirm(false)}>Cancel</button><button type="button" className="btn btn-primary" disabled={pending} onClick={async () => { if (await act(() => applyDesignDefaults(), { success: 'Drafts now use the default designs.' })) setConfirm(false); }}>{pending ? 'Applying…' : 'Apply to drafts'}</button></>}>
-        <p>All three designs in {drafts} unapproved {drafts === 1 ? 'set are' : 'sets are'} redrawn from these defaults and the latest feedback. Changes you made by hand stay in each design’s revision history.</p>
+      <Dialog open={confirm} onClose={() => setConfirm(false)} title={onFront ? 'Change the front for everyone?' : 'Redraw existing designs?'} footer={<><button type="button" className="btn btn-quiet" onClick={() => setConfirm(false)}>Cancel</button><button type="button" className="btn btn-primary" disabled={pending} onClick={() => void apply()}>{pending ? 'Applying…' : dirty ? 'Save and apply' : 'Apply now'}</button></>}>
+        <ul className="list-disc space-y-2 pl-5">
+          <li>{people} who already {waiting === 1 ? 'has' : 'have'} designs but {waiting === 1 ? 'has' : 'have'} not ordered {waiting === 1 ? 'gets' : 'get'} {onFront ? 'this front. Their backs stay the same.' : 'all three designs redrawn from these defaults. Changes made by hand move to the revision history.'}</li>
+          <li>Anyone who can already see their designs sees the new version straight away.</li>
+          {ordered > 0 && <li>Shirts already submitted for printing do not change.</li>}
+        </ul>
       </Dialog>
     </section>
   );

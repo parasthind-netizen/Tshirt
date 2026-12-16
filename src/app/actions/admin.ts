@@ -203,6 +203,9 @@ export async function saveFeedbackRules(patch: Partial<Settings['feedback']>) {
 export async function saveBranding(patch: Pick<Settings['branding'], 'logoWidthIn' | 'logoOffsetXIn' | 'logoTopIn'>) {
   return asAdmin(async (actor) => void (await updateSetting(actor, 'branding', { logoWidthIn: patch.logoWidthIn, logoOffsetXIn: patch.logoOffsetXIn, logoTopIn: patch.logoTopIn })));
 }
+export async function saveSiteShirt(siteShirt: Settings['branding']['siteShirt']) {
+  return asAdmin(async (actor) => void (await updateSetting(actor, 'branding', { siteShirt })));
+}
 export async function setNameWithLogo(show: boolean) {
   return asAdmin(async (actor) => void (await updateSetting(actor, 'branding', { nameWithLogo: show === true })));
 }

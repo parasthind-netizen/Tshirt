@@ -4,9 +4,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { luminance } from '@/lib/colour';
 import { createShirtMaterial, shirtGeometry, STUDIO_AMBIENT, STUDIO_LIGHTS } from './model';
-import { createPaper, printFaceReady, type Paper } from './paper';
+import { printFaceReady } from './front-sheet';
+import { createPaper, type Paper } from './paper';
 import { Cloth, Ribbon, type Glow } from './pieces';
-import { brand, stage } from './store';
+import { brand, stage, useStage } from './store';
 
 const FOV = 26;
 const DISTANCE = 110;
@@ -15,6 +16,8 @@ const ROOM = { w: 36, h: 30.5 };
 const MIDDLE = 1.1;
 
 const ease = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
+/** Seconds between two colours. */
+const CHANGE = 5;
 const clamp = (v: number, limit: number) => Math.max(-limit, Math.min(limit, v));
 
 type Ready = { geometry: THREE.BufferGeometry; paper: Paper };
@@ -68,7 +71,7 @@ function Traveller({ still, ready, glow }: { still: boolean; ready: Ready; glow:
 
   const m = useRef({
     t: 0, slot: '', from: { x: 0, y: 0, k: 1 }, blend: 1, x: 0, y: 0, k: 0, px: 0, py: 0, yaw: -2.4, look: 0, tip: 0,
-    roll: 0, rollV: 0, pitch: 0, pitchV: 0, spins: 0, shownArt: '', wantedArt: '', wantedAt: 0, dyed: false,
+    roll: 0, rollV: 0, pitch: 0, pitchV: 0, spins: 0, shownArt: '', wantedArt: '', wantedAt: 0, dyed: false, dye: 0, dyeShown: 0, dyeAt: 0,
   });
 
   useFrame((_, raw) => {
@@ -137,13 +140,22 @@ function Traveller({ still, ready, glow }: { still: boolean; ready: Ready; glow:
       uniforms.backSize.value.set(slot.art?.backSize.width ?? 12, slot.art?.backSize.height ?? 16);
       s.shownArt = artKey;
     }
-    if (!slot.art) {
-      ready.paper.drawFront(slot.colour, brand.logo, brand.company);
-      ready.paper.drawBack(slot.colour, slot.line);
+    // ── A shirt that is nobody's yet shows off the colours on offer, changing during a turn ──
+    const hues = brand.colours;
+    if (!slot.art && hues.length > 1 && !still && slot.view === 'front' && !slot.line && s.blend === 1 && s.t - s.dyeAt > CHANGE) {
+      s.dye += 1;
+      s.dyeAt = s.t;
+      s.spins += 1;
     }
-    colour.set(slot.colour);
+    if (s.dyeShown !== s.dye && (facing < 0 || s.t - s.dyeAt > 1.5)) s.dyeShown = s.dye;
+    const shade = slot.art || !hues.length ? slot.colour : hues[s.dyeShown % hues.length];
+    if (!slot.art) {
+      ready.paper.drawFront(shade, brand.logo, brand.company, brand.print);
+      ready.paper.drawBack(shade, slot.line);
+    }
+    colour.set(shade);
     // Pure white burns out under these lights and loses its folds.
-    if (luminance(slot.colour) > 0.8) colour.multiplyScalar(0.84);
+    if (luminance(shade) > 0.8) colour.multiplyScalar(0.84);
     // The first colour is simply its colour. Later ones change as if dyed.
     if (still || !s.dyed) material.color.copy(colour);
     else material.color.lerp(colour, 1 - Math.exp(-5 * dt));
@@ -238,6 +250,7 @@ export default function StageCanvas({ reduced }: { reduced: boolean }) {
   const [tired, setTired] = useState(false);
   const glow = useRef<Glow>({ x: 0, y: 0, power: 0 });
   const still = reduced || tired;
+  const { resting } = useStage();
 
   useEffect(() => {
     let live = true;
@@ -257,7 +270,7 @@ export default function StageCanvas({ reduced }: { reduced: boolean }) {
 
   return (
     <Canvas
-      flat frameloop={still ? 'demand' : 'always'} dpr={[1.25, window.matchMedia('(pointer: coarse)').matches ? 1.6 : 1.8]}
+      flat frameloop={still || resting ? 'demand' : 'always'} dpr={[1.25, window.matchMedia('(pointer: coarse)').matches ? 1.6 : 1.8]}
       camera={{ fov: FOV, near: 10, far: 300, position: [0, 0, DISTANCE] }} gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }} fallback={null}
       onCreated={({ gl }) => gl.domElement.addEventListener('webglcontextlost', () => stage.fail())}
     >
@@ -265,7 +278,7 @@ export default function StageCanvas({ reduced }: { reduced: boolean }) {
       <hemisphereLight args={[STUDIO_AMBIENT.sky, STUDIO_AMBIENT.ground, STUDIO_AMBIENT.intensity]} />
       {STUDIO_LIGHTS.map((l, i) => <directionalLight key={i} position={[...l.position]} intensity={l.intensity} color={l.colour} />)}
       {ready && <Traveller ready={ready} still={still} glow={glow} />}
-      {still ? <OnRequest /> : <Governor onGiveUp={() => setTired(true)} />}
+      {still || resting ? <OnRequest /> : <Governor onGiveUp={() => setTired(true)} />}
     </Canvas>
   );
 }

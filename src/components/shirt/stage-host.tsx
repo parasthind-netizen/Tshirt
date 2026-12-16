@@ -2,6 +2,7 @@
 import dynamic from 'next/dynamic';
 import { useEffect, useId, useLayoutEffect, useRef } from 'react';
 import { StageBoundary } from './boundary';
+import type { SitePrint } from './front-sheet';
 import { stage, useStage, type ShirtArt, type Slot } from './store';
 import { use3d } from './use-3d';
 
@@ -23,8 +24,9 @@ export function StageHost() {
 }
 
 /** Put this on a page to get the moving background. */
-export function Backdrop({ logo, company }: { logo: string | null; company: string }) {
-  useLayoutEffect(() => stage.addBackdrop(logo ? `/api/logo?v=${logo}` : null, company), [logo, company]);
+export function Backdrop({ logo, company, shirt: { widthIn, xIn, topIn, gapIn, colours } }: { logo: string | null; company: string; shirt: SitePrint & { colours: string[] } }) {
+  const palette = colours.join();
+  useLayoutEffect(() => stage.addBackdrop(logo ? `/api/logo?v=${logo}` : null, company, { widthIn, xIn, topIn, gapIn, colours: palette ? palette.split(',') : [] }), [logo, company, widthIn, xIn, topIn, gapIn, palette]);
   return null;
 }
 

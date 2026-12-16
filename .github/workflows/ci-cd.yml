@@ -21,6 +21,8 @@ concurrency:
 
 env:
   IMAGE_NAME: ghcr.io/${{ github.repository }}
+  # The speech engine would otherwise download graphics-card libraries that nothing here uses.
+  ONNXRUNTIME_NODE_INSTALL: skip
 
 jobs:
   ci:

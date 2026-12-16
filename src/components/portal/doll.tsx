@@ -1,7 +1,9 @@
-/** The doll that waves people in. Her T-shirt takes the event's accent colour. Decoration only: what she says is real text beside her. */
-export function Doll({ className = '', speaking }: { className?: string; speaking?: boolean }) {
+import type { Ref } from 'react';
+
+/** The doll that waves people in. Her T-shirt takes the event's accent colour. Decoration only: her words are also real text. `pose` makes her run, run off to the left, or stand and smile. */
+export function Doll({ speaking, pose, ref }: { speaking?: boolean; pose?: 'run' | 'left' | 'happy'; ref?: Ref<SVGSVGElement> }) {
   return (
-    <svg viewBox="0 0 320 420" aria-hidden="true" data-speaking={speaking || undefined} className={`doll ${className}`}>
+    <svg ref={ref} viewBox="0 0 320 420" aria-hidden="true" data-speaking={speaking || undefined} data-pose={pose} className="doll size-full">
       <defs>
         <radialGradient id="doll-skin" cx="0.4" cy="0.32" r="0.75"><stop offset="0" stopColor="#ffdcbf" /><stop offset="0.55" stopColor="#f0b48b" /><stop offset="1" stopColor="#cf8358" /></radialGradient>
         <linearGradient id="doll-limb" x1="0" x2="1"><stop offset="0" stopColor="#f8cba8" /><stop offset="1" stopColor="#d58d62" /></linearGradient>
@@ -19,22 +21,24 @@ export function Doll({ className = '', speaking }: { className?: string; speakin
 
       <g className="doll-body">
         {/* Legs and shoes */}
-        <g fill="url(#doll-limb)"><rect x="127" y="336" width="27" height="48" /><rect x="182" y="336" width="27" height="48" /></g>
         {[0, 1].map((i) => (
-          <g key={i} transform={i ? 'translate(336 0) scale(-1 1)' : undefined}>
+          <g key={i} transform={i ? 'translate(336 0) scale(-1 1)' : undefined}><g className="doll-leg">
+            <rect x="127" y="336" width="27" height="48" fill="url(#doll-limb)" />
             <path d="M126 372Q140 366 155 373L157 397H110Q108 382 126 372Z" fill="url(#doll-shoe)" />
             <path d="M108 395H158V399Q158 405 151 405H115Q108 405 108 399Z" fill="var(--accent)" />
             <path d="M129 381L142 379M126 388L141 386" stroke="#8fa6bf" strokeWidth="2.600" strokeLinecap="round" fill="none" />
-          </g>
+          </g></g>
         ))}
         {/* Shorts */}
         <path d="M115 306H221L228 350Q198 359 173 351L168 338L163 351Q138 359 108 350Z" fill="url(#doll-denim)" />
         <path d="M109 344Q138 352 164 345M172 345Q198 352 227 344" stroke="#a9c4ec" strokeWidth="1.600" strokeDasharray="4 3" fill="none" opacity="0.8" />
 
         {/* Resting arm */}
+        <g className="doll-rest">
         <path d="M224 262Q239 280 243 302" stroke="url(#doll-limb)" strokeWidth="25" strokeLinecap="round" fill="none" />
         <circle cx="244" cy="310" r="15.500" fill="url(#doll-skin)" />
         <path d="M192 248Q222 258 234 281" stroke="url(#doll-tee)" strokeWidth="38" strokeLinecap="butt" fill="none" />
+        </g>
 
         {/* T-shirt */}
         <path d="M127 232Q168 220 209 232L221 316Q168 330 115 316Z" fill="url(#doll-tee)" />
@@ -69,6 +73,8 @@ export function Doll({ className = '', speaking }: { className?: string; speakin
             ))}
             <path d="M115 150Q113 145 109 143M221 150Q223 145 227 143" stroke="#1c0e0c" strokeWidth="3.500" strokeLinecap="round" fill="none" />
           </g>
+          {/* Eyes closed in a smile, shown now and then while she waits */}
+          <path className="doll-joy" d="M117 162Q130 143 143 162M193 162Q206 143 219 162" stroke="#1c0e0c" strokeWidth="5.500" strokeLinecap="round" fill="none" />
           <path d="M164.500 173Q168 176 171.500 173" stroke="#b8683f" strokeWidth="3" strokeLinecap="round" fill="none" />
           <g className="doll-mouth">
           <path d="M149 184Q168 189 187 184Q185 207 168 207Q151 207 149 184Z" fill="#8c2f35" />

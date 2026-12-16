@@ -110,7 +110,8 @@ services:
     deploy:
       resources:
         limits:
-          memory: 512m
+          # Recording the doll's voice briefly takes 350 MB on top of the worker's own.
+          memory: 768m
     logging: *logging
 
   cloudflared:

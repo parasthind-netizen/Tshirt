@@ -5,6 +5,7 @@ import { deliverQueuedEmail } from '@/server/email';
 import { buildNextExport } from '@/server/exports';
 import { remindSelections } from '@/server/orders';
 import { inviteEmployees } from '@/server/roster';
+import { recordGreetings, stopRecording } from '@/server/voice-recorder';
 
 async function cleanUp() {
   const now = Date.now();
@@ -36,11 +37,12 @@ async function every(seconds: number, name: string, duty: () => Promise<unknown>
 const stop = () => {
   stopping = true;
   timers.forEach((wake) => wake());
+  stopRecording();
 };
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
 
-console.log('[worker] running: schedules, reminders, email, design drafts, vendor exports');
+console.log('[worker] running: schedules, reminders, email, design drafts, vendor exports, voice');
 await Promise.all([
   every(5, 'scheduled chains', publishDueChains),
   every(15, 'turn reminders', () => remindOpenTurns()),
@@ -52,6 +54,7 @@ await Promise.all([
   }),
   every(3, 'email', deliverQueuedEmail),
   every(3, 'vendor exports', buildNextExport),
+  every(5, 'voice recordings', () => recordGreetings()),
   every(3600, 'clean-up', cleanUp),
 ]);
 await db.$disconnect();

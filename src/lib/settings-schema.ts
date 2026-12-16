@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { HEX, contrast } from './colour';
 import { designTemplateSchema, frontTemplateSchema, ORIGINAL_FRONT, ORIGINAL_TEMPLATES } from './design-defaults';
+import { SITE_SHIRT } from './garment';
 
 const hex = z.string().regex(HEX, 'Use a 6-digit hex colour such as #a9dcff');
 const iso = z.iso.datetime().nullable();
@@ -75,6 +76,9 @@ export const settingsSchemas = {
     logoWidthIn: z.number().min(1).max(14).default(4),
     logoOffsetXIn: z.number().min(-7).max(7).default(0),
     logoTopIn: z.number().min(0).max(18).default(1.5),
+    siteShirt: z.object({ widthIn: z.number().min(2).max(10), xIn: z.number().min(-5).max(5), topIn: z.number().min(0).max(12), gapIn: z.number().min(0).max(3),
+      // The shirt colours it changes through. Null means every colour on offer, also ones added later.
+      colourIds: z.array(z.string()).max(50).nullable().default(null) }).prefault(SITE_SHIRT),
   }),
   music: z.object({
     assetId: z.string().nullable().default(null),

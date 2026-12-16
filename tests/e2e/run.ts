@@ -40,11 +40,14 @@ const db = new pg.Client({ connectionString: url.toString() });
 await db.connect();
 
 const children: ChildProcess[] = [];
+let closing = false;
 const start = (args: string[], log: string) => {
   const out = fs.openSync(`${OUT}/${log}.log`, 'w');
-  children.push(spawn(process.execPath, args, { env, stdio: ['ignore', out, out] }));
+  const child = spawn(process.execPath, args, { env, stdio: ['ignore', out, out] });
+  child.on('exit', (code, signal) => closing || console.log(`  !! the ${log} process stopped by itself (${signal ?? code})`));
+  children.push(child);
 };
-start(['node_modules/next/dist/bin/next', 'start', '-p', String(PORT)], 'web');
+start(['--report-on-fatalerror', '--report-uncaught-exception', `--report-dir=${OUT}`, 'node_modules/next/dist/bin/next', 'start', '-p', String(PORT)], 'web');
 start(['node_modules/tsx/dist/cli.mjs', 'worker/index.ts'], 'worker');
 
 let passed = 0;
@@ -66,22 +69,20 @@ const mail = (n: string) => `demo.${n}@techsarasolutions.com`;
 
 let browser: Browser | undefined;
 const problems: string[] = [];
-// A silent stand-in for the device's voice that keeps what it was asked to say. It refuses before a click, as browsers do.
+// Counts the greetings that really played to people, and notes when each part of the doll's entrance began. The browser runs muted.
 const VOICE = `(() => {
-  let timer = 0;
-  const said = [];
-  const voices = [{ name: 'Cloud voice', lang: 'en-IN', localService: false }, { name: 'Microsoft Heera', lang: 'en-IN', localService: true }];
-  const synth = {
-    getVoices: () => voices, addEventListener() {}, removeEventListener() {},
-    cancel() { clearTimeout(timer); },
-    speak(u) {
-      if (!navigator.userActivation.hasBeenActive) return void setTimeout(() => u.onerror());
-      said.push(u.voice.name + ': ' + u.text);
-      setTimeout(() => u.onstart());
-      timer = setTimeout(() => u.onend(), 6000);
-    },
+  const play = HTMLMediaElement.prototype.play;
+  window.said = 0;
+  window.acts = [];
+  HTMLMediaElement.prototype.play = function () {
+    const started = play.call(this);
+    if (this.src.startsWith('blob:')) started.then(() => window.said++, () => {});
+    return started;
   };
-  for (const [name, value] of Object.entries({ said, speechSynthesis: synth, SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } } })) Object.defineProperty(window, name, { value, configurable: true });
+  new MutationObserver(() => {
+    const act = document.querySelector('dialog.welcome')?.dataset.act;
+    if (act && act !== window.acts.at(-1)) window.acts.push(act);
+  }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-act'] });
 })()`;
 async function person(options: Parameters<Browser['newContext']>[0] = {}) {
   const context = await browser!.newContext({ viewport: { width: 1440, height: 900 }, baseURL: BASE, ...options });
@@ -98,18 +99,22 @@ const codeTo = async (to: string, after: number) => {
   const message = await until(`code for ${to}`, () => inbox.find((m) => m.to === to && m.id > after && / code for /.test(m.subject)));
   return /\b(\d{6})\b/.exec(message.text)![1];
 };
-const heard = (page: Page) => page.evaluate(() => (window as unknown as { said: string[] }).said);
+const heard = (page: Page) => page.evaluate(() => (window as unknown as { said: number }).said);
+const acts = (page: Page) => page.evaluate(() => (window as unknown as { acts: string[] }).acts.join(' '));
+/** Past the doll to the page itself, as with the Escape key. */
 const enter = async (page: Page) => {
-  const button = page.getByRole('button', { name: 'Enter event' });
-  await button.click();
-  await button.waitFor({ state: 'detached' });
+  const welcome = page.locator('dialog.welcome');
+  await welcome.waitFor();
+  await page.keyboard.press('Escape');
+  await welcome.waitFor({ state: 'detached' });
 };
+const seated = (page: Page) => page.locator("dialog.welcome[data-act='done']").waitFor({ timeout: 60_000 });
 const loaded = (page: Page, selector: string, count: number) =>
   until(`${count} images in ${selector}`, () => page.locator(selector).evaluateAll((all, n) => all.length === n && all.every((i) => (i as HTMLImageElement).naturalWidth > 0), count));
 
 try {
   await until('web server', () => fetch(`${BASE}/api/health`).then((r) => r.ok, () => false), 60_000);
-  browser = await chromium.launch({ channel: 'chrome', args: ['--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', '--autoplay-policy=document-user-activation-required'] });
+  browser = await chromium.launch({ channel: 'chrome', args: ['--ignore-gpu-blocklist', ...(process.platform === 'win32' ? ['--enable-gpu', '--use-angle=d3d11'] : ['--enable-unsafe-swiftshader']), '--autoplay-policy=document-user-activation-required'] });
 
   console.log('\nAccess before anyone exists');
   const guest = await person();
@@ -181,16 +186,20 @@ try {
     await p.page.getByLabel('6-digit code').fill(await codeTo(mail(name), before));
     await p.page.getByRole('button', { name: 'Continue' }).click();
     await p.page.waitForURL('**/portal');
-    await p.page.getByRole('button', { name: 'Enter event' }).waitFor();
     if (name === 'aarav') {
-      await p.page.waitForTimeout(2500);
+      const act = (a: string) => p.page.locator(`dialog.welcome[data-act='${a}']`).waitFor({ timeout: 60_000 });
+      await act('door');
+      await shot(p.page, '04a-doll-house-mobile', false);
+      await act('speak');
+      await p.page.waitForTimeout(1500);
+      await shot(p.page, '04b-doll-middle-mobile', false);
+      await seated(p.page);
+      await p.page.waitForTimeout(2600);
       await shot(p.page, '04-welcome-mobile', false);
-      const said = (await p.page.locator('.bubble').innerText()).replace(/\s+/g, ' ');
-      ok(said.startsWith('Hey! Welcome Aarav to Techsara Feedback Chain & T-Shirt Reveal Event.') && said.includes('Enter event'), 'the doll greets people by name');
+      ok((await acts(p.page)) === 'load door run speak aside done', 'after signing in, the doll comes out, runs up, speaks and steps aside by herself');
+      ok((await p.page.locator('#welcome-words').innerText()).replace(/\s+/g, ' ').startsWith('Hey! Welcome Aarav to Techsara Feedback Chain & T-Shirt Reveal Event.'), 'the doll greets people by name');
       const button = (await p.page.getByRole('button', { name: 'Enter event' }).boundingBox())!;
       ok(button.y + button.height <= p.page.viewportSize()!.height, 'the enter button is in view on a phone without scrolling');
-      const spoken = await heard(p.page);
-      ok(spoken.length === 1 && spoken[0].startsWith('Microsoft Heera: Hey! Welcome Aarav to Techsara Feedback Chain'), 'the doll says it aloud once, in a voice that stays on the device');
     }
     await enter(p.page);
   }
@@ -290,6 +299,37 @@ try {
   await brandView.page.waitForTimeout(3500);
   await shot(brandView.page, '09b-sign-in-branded');
   await brandView.context.close();
+  const site = a.getByTestId('site-shirt');
+  await site.getByLabel('Space between logo and name').fill('1');
+  await site.getByLabel('Up and down').fill('4');
+  await site.getByLabel('Size').fill('6');
+  await site.getByLabel('Left to right').fill('-2');
+  await a.waitForTimeout(600);
+  await site.screenshot({ path: `${OUT}/09c-website-shirt.png` });
+  await site.getByRole('button', { name: 'Save website T-shirt' }).click();
+  await a.getByText('Website T-shirt saved.').waitFor();
+  const moved = await person();
+  await moved.page.goto('/login');
+  await moved.page.waitForTimeout(4500);
+  await shot(moved.page, '09d-sign-in-moved');
+  // The middle of the shirt, below the print and above the ribbon.
+  const cloth = async () => {
+    const { x, y, width, height } = (await moved.page.locator('section').first().locator('[aria-hidden=true]').last().boundingBox())!;
+    const { channels } = await sharp(await moved.page.screenshot({ clip: { x: x + width * 0.45, y: y + height * 0.56, width: 20, height: 14 } })).stats();
+    return channels.slice(0, 3).reduce((sum, c) => sum + c.mean, 0) / 3;
+  };
+  const shades: number[] = [];
+  for (let i = 0; i < 14; i++) {
+    shades.push(Math.round(await cloth()));
+    if (i === 6) await shot(moved.page, '09e-sign-in-colour');
+    await moved.page.waitForTimeout(1300);
+  }
+  ok(Math.max(...shades) > 170 && Math.min(...shades) < 90, `the website T-shirt changes through light and dark colours (${shades.join(' ')})`);
+  await moved.context.close();
+  ok((await q(`SELECT value->'siteShirt' v FROM "Setting" WHERE key = 'branding'`))[0].v.topIn === 4, 'the logo and name on the website T-shirt can be moved');
+  await site.getByRole('button', { name: 'Reset' }).click();
+  await site.getByRole('button', { name: 'Save website T-shirt' }).click();
+  await until('the reset', async () => (await q(`SELECT value->'siteShirt' v FROM "Setting" WHERE key = 'branding'`))[0].v.topIn === 1.5);
   await a.getByLabel('For dark shirts').setInputFiles({ name: 'print.png', mimeType: 'image/png', buffer: logo });
   await a.getByRole('img', { name: 'Current for dark shirts' }).waitFor();
   const seconds = 8;
@@ -413,42 +453,50 @@ try {
 
   console.log('\n6c. Static reveal');
   const session = await people.nishtha.context.storageState();
-  for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 650], [1024, 768], [820, 1180], [844, 390], [390, 664], [375, 553], [320, 568]]) {
-    const hello = await person({ viewport: { width, height }, storageState: session });
+  await until('the greetings to be recorded', async () => (await q(`SELECT count(*)::int n FROM "Asset" WHERE kind = 'VOICE'`))[0].n === 5, 180_000);
+  const spoken = await people.nishtha.context.request.get('/api/greeting');
+  const someone = await people.aarav.context.request.get('/api/greeting');
+  const [hers, his] = [await spoken.body(), await someone.body()];
+  ok(spoken.headers()['content-type'] === 'audio/wav' && hers.length > 6 * 48000 && hers.length < 14 * 48000 && !hers.equals(his), 'each person has their own recorded greeting');
+  ok((await fetch(`${BASE}/api/greeting`)).status === 401, 'the greeting is for signed-in people only');
+  for (const sizes of [[[1920, 1080], [1440, 900], [1366, 650]], [[1024, 768], [820, 1180], [844, 390]], [[390, 664], [375, 553], [320, 568]]]) await Promise.all(sizes.map(async ([width, height]) => {
+    const hello = await person({ viewport: { width, height }, storageState: { ...session, origins: [] } });
+    // The test tool's own scripts count as clicks, so only a real one may.
+    await hello.context.addInitScript({ content: "let tapped = false; addEventListener('pointerdown', () => (tapped = true), true); Object.defineProperty(Navigator.prototype, 'userActivation', { get: () => ({ hasBeenActive: tapped, isActive: tapped }) });" });
     await hello.page.goto('/portal');
-    await hello.page.getByRole('button', { name: 'Enter event', exact: true }).waitFor();
-    await hello.page.waitForTimeout(3500);
+    // Opened without a click before it, so the browser allows no sound until she is fetched.
+    await hello.page.getByRole('button', { name: 'Knock on the door' }).click({ timeout: 60_000 });
+    await hello.page.locator("dialog.welcome[data-act='speak']").waitFor({ timeout: 60_000 });
+    await hello.page.waitForTimeout(900);
+    const middle = await hello.page.locator('.doll').evaluate((el) => {
+      const d = el.getBoundingClientRect();
+      return Math.abs(d.left + d.width / 2 - innerWidth / 2) < 12 && d.top >= 0 && d.bottom <= innerHeight + 1 && d.height > Math.min(innerHeight * 0.7, innerWidth);
+    });
+    if (width === 1440) await shot(hello.page, '15a-doll-middle', false);
+    await seated(hello.page);
+    await hello.page.waitForTimeout(2800);
     await shot(hello.page, `15b-welcome-${width}`, false);
     const fit = await hello.page.locator('dialog[open]').evaluate((el) => {
-      const [doll, title] = ['.doll', '#welcome-title'].map((s) => el.querySelector(s)!.getBoundingClientRect());
+      const [doll, title, button] = ['.doll', '#welcome-title', '.btn-primary'].map((s) => el.querySelector(s)!.getBoundingClientRect());
       const logo = el.querySelector('img');
-      const button = el.querySelector('.btn-primary')!.getBoundingClientRect();
-      return { over: el.scrollWidth - el.clientWidth, button: document.activeElement === el.querySelector('.btn-primary') && el.scrollTop === 0 && button.bottom <= innerHeight, logo: !!logo && logo.naturalWidth > 0 && el.textContent!.includes('Techsara Consulting'), right: doll.left > title.left + title.width / 2 };
+      return { over: el.scrollWidth - el.clientWidth, button: document.activeElement === el.querySelector('.btn-primary') && button.bottom <= innerHeight, logo: !!logo && logo.naturalWidth > 0 && el.textContent!.includes('Techsara Consulting'), left: doll.left >= 0 && doll.left + doll.width / 2 < title.left + title.width / 2 && doll.right <= button.left + 12 };
     });
-    ok(fit.over <= 0 && fit.logo && fit.right && fit.button, `the welcome shows logo, company name, the doll on the right and the button at ${width} × ${height}`);
+    ok(middle && (await heard(hello.page)) === 1, `the doll fills the middle of the screen and is heard at ${width} × ${height}`);
+    ok(fit.over <= 0 && fit.logo && fit.left && fit.button, `then logo, company name and button are clear, with her on the left, at ${width} × ${height}`);
     await hello.context.close();
-  }
-  const revisit = await person({ storageState: session });
-  await revisit.page.goto('/portal');
-  await revisit.page.getByRole('button', { name: 'Hear the greeting' }).waitFor();
-  await revisit.page.waitForTimeout(1500);
-  ok((await heard(revisit.page)).length === 0, 'after a reload she waits for a click, as browsers require');
-  await revisit.page.getByRole('button', { name: 'Hear the greeting' }).click();
-  await revisit.page.getByRole('button', { name: 'Stop the greeting' }).click();
-  await revisit.page.getByRole('button', { name: 'Hear the greeting' }).waitFor();
-  await revisit.page.getByRole('button', { name: 'Enter without music' }).click();
-  ok((await heard(revisit.page)).length === 1, 'the greeting can be played and stopped');
-  await revisit.context.close();
-  for (const muted of [true, false]) {
-    const direct = await person({ storageState: session });
-    await direct.context.addInitScript({ content: `localStorage.setItem('techsara-muted', '${muted ? 1 : 0}')` });
-    await direct.page.goto('/portal');
-    await enter(direct.page);
-    const last = await heard(direct.page);
-    if (muted) ok(last.length === 0, 'she stays quiet for someone who muted the sound');
-    else ok(last.length === 1 && last[0].endsWith('Event.'), 'going straight in plays only the welcome, not the part about the button');
-    await direct.context.close();
-  }
+  }));
+  const hush = await person({ storageState: session });
+  await hush.page.goto('/portal');
+  await hush.page.locator('.doll-caption').waitFor({ timeout: 60_000 });
+  await shot(hush.page, '15c-doll-caption', false);
+  ok((await heard(hush.page)) === 0 && (await hush.page.locator('.doll-caption').innerText()).includes('Welcome Nishtha'), 'someone who muted the sound reads her words instead');
+  await seated(hush.page);
+  await hush.page.getByRole('button', { name: 'Hear the greeting' }).click();
+  await hush.page.getByRole('button', { name: 'Stop the greeting' }).click();
+  await hush.page.getByRole('button', { name: 'Enter event' }).click();
+  await hush.page.locator('dialog.welcome').waitFor({ state: 'detached' });
+  ok((await heard(hush.page)) === 1, 'the greeting can be played again and stopped');
+  await hush.context.close();
   const still = await person({ ...phoneView, storageState: session, reducedMotion: 'reduce' });
   await still.page.goto('/portal/reveal');
   await enter(still.page);
@@ -633,6 +681,7 @@ try {
   process.exitCode = 1;
 } finally {
   await browser?.close();
+  closing = true;
   children.forEach((c) => c.kill());
   await db.end();
   await server.stop();

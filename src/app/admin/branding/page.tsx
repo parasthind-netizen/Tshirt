@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { LogoPanel, MusicPanel, PrintLogoPanel } from '@/components/admin/branding-panels';
+import { SiteShirtPanel } from '@/components/admin/site-shirt';
 import { DatesForm, EventIdentity } from '@/components/admin/event-forms';
 import { PageHead } from '@/components/ui/bits';
 import { db } from '@/server/db';
@@ -22,7 +23,8 @@ export default async function Branding() {
       <div className="grid items-start gap-6 xl:grid-cols-2">
         <div className="space-y-6"><EventIdentity event={event} /><DatesForm event={event} orders={orders} /></div>
         <div className="space-y-6"><LogoPanel logo={asset(branding.portalLogoId)} nameWithLogo={branding.nameWithLogo} company={event.companyName} /><MusicPanel key={music.assetId ?? 'none'} track={asset(music.assetId)} initial={{ enabled: music.enabled, playOn: music.playOn, volume: music.volume }} /></div>
-        <div className="xl:col-span-2">
+        <div className="space-y-6 xl:col-span-2">
+          <SiteShirtPanel logoId={branding.portalLogoId} company={event.companyName} colours={colours} initial={branding.siteShirt} />
           <PrintLogoPanel dark={asset(branding.printLogoOnDarkId)} light={asset(branding.printLogoOnLightId)} colours={colours} print={print} drafts={drafts} released={released} initial={{ logoWidthIn: branding.logoWidthIn, logoOffsetXIn: branding.logoOffsetXIn, logoTopIn: branding.logoTopIn }} />
         </div>
       </div>

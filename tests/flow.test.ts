@@ -552,3 +552,51 @@ describe('logo on the shirt', () => {
     expect(onDark.bottom).toBeGreaterThan(150 + 200);
   });
 });
+
+describe('the doll’s voice', () => {
+  it('reads names the Indian way, and spells out initials', async () => {
+    const { nameSounds } = await import('@/server/name-sounds');
+    const said = Object.fromEntries(['Nishtha', 'NISHANT', 'Manish', 'Priya', 'Siddharth', 'Omdevsinh', 'John', 'AJ', 'निष्ठा', ''].map((n) => [n, nameSounds(n)]));
+    expect(said).toEqual({ Nishtha: '{nˈɪʃtɑː}', NISHANT: '{nɪʃˈɑːnt}', Manish: '{mʌnˈiːʃ}', Priya: '{pɹˈiːjɑː}', Siddharth: '{sɪdˈɑːɹt}', Omdevsinh: '{ˈoʊmdɛvsɪŋ}', John: 'John', AJ: 'A J', निष्ठा: null, '': null });
+  });
+
+  it('rests after the name, says nothing twice, and leaves the name out where it is unknown', async () => {
+    const { spokenLines } = await import('@/server/voice');
+    const event = await getSetting('event');
+    const text = (name: string | null) => spokenLines(event, name).map((l) => l.text);
+    expect(text('Nishtha Demo')).toEqual(['Hey! Welcome {nˈɪʃtɑː}, to {tˌɛksˈɑːɹə} Feedback Chain and T-Shirt Reveal Event!', 'Click on the Enter event button to participate.']);
+    expect(text(null)[0]).toBe('Hey! Welcome to {tˌɛksˈɑːɹə} Feedback Chain and T-Shirt Reveal Event!');
+    expect(spokenLines({ ...event, greeting: '{{first_name}}, hello {bad} & welcome' }, null).map((l) => l.text)).toEqual(['hello bad and welcome!']);
+    expect(spokenLines({ ...event, greeting: '' }, 'Nishtha')).toEqual([]);
+  });
+
+  it('plays the named greeting once recorded, the general one until then, and clears out old recordings', async () => {
+    const voice = await import('@/server/voice');
+    const { store } = await import('@/server/storage');
+    const event = await getSetting('event');
+    const put = async (key: string, samples: number) => {
+      const body = Buffer.alloc(44 + samples * 2, 1);
+      await store().put(key, body, 'audio/wav');
+      await db.asset.create({ data: { kind: 'VOICE', key, mime: 'audio/wav', size: body.length, sha256: key } });
+    };
+    await db.asset.deleteMany({ where: { kind: 'VOICE' } });
+    expect(await voice.greetingFor('Meera Demo')).toBeNull();
+    const general = voice.spokenLines(event, null);
+    for (const line of general) await put(line.key, 1000);
+    expect((await voice.greetingFor('Meera Demo'))!.lines).toEqual(general);
+    const named = voice.spokenLines(event, 'Meera Demo');
+    await put(named[0].key, 2000);
+    const greeting = (await voice.greetingFor('Meera Demo'))!;
+    expect(greeting.lines).toEqual(named);
+    const sound = await voice.joinLines(greeting.lines);
+    expect(sound.length).toBe(44 + (2000 + 24000 * 0.65 + 1000) * 2);
+    expect(sound.readUInt32LE(40)).toBe(sound.length - 44);
+    // Switched off, nothing plays and the worker removes every recording.
+    await updateSetting(admin, 'event', { greetingAloud: false });
+    expect(await voice.greetingFor('Meera Demo')).toBeNull();
+    await (await import('@/server/voice-recorder')).recordGreetings();
+    expect(await db.asset.count({ where: { kind: 'VOICE' } })).toBe(0);
+    expect(await store().exists(named[0].key)).toBe(false);
+    await updateSetting(admin, 'event', { greetingAloud: true });
+  });
+});

@@ -3,7 +3,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { createShirtMaterial, shirtGeometry, STUDIO_AMBIENT, STUDIO_LIGHTS } from './model';
-import { printFaceReady } from './paper';
+import { printFaceReady } from './front-sheet';
 import { Cloth, Ribbon, type Glow } from './pieces';
 import type { ShirtArt } from './store';
 

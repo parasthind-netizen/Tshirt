@@ -1,5 +1,7 @@
 'use client';
 import { useSyncExternalStore } from 'react';
+import { SITE_SHIRT } from '@/lib/garment';
+import type { SitePrint } from './front-sheet';
 import type { SheetSize } from './model';
 
 export type ShirtArt = { front: string; back: string; frontSize: SheetSize; backSize: SheetSize };
@@ -24,20 +26,20 @@ export type Slot = {
   spin: number;
 };
 
-type Status = { wanted: boolean; off: boolean; live: boolean };
+type Status = { wanted: boolean; off: boolean; live: boolean; resting: boolean };
 
 const slots = new Map<string, Slot>();
 const listeners = new Set<() => void>();
 let backdrops = 0;
 let pauses = 0;
-let status: Status = { wanted: false, off: false, live: false };
+let status: Status = { wanted: false, off: false, live: false, resting: false };
 /** Set by the scene when it only draws on request, so changes can ask for a frame. */
 let wake: (() => void) | null = null;
-export const brand = { logo: null as string | null, company: 'Techsara' };
+export const brand = { logo: null as string | null, company: 'Techsara', print: SITE_SHIRT as SitePrint, colours: [] as string[] };
 
 function update(patch: Partial<Status> = {}) {
   const next = { ...status, ...patch, wanted: backdrops > 0 && pauses === 0 };
-  if (next.wanted !== status.wanted || next.off !== status.off || next.live !== status.live) {
+  if (next.wanted !== status.wanted || next.off !== status.off || next.live !== status.live || next.resting !== status.resting) {
     status = next;
     listeners.forEach((l) => l());
   }
@@ -45,10 +47,11 @@ function update(patch: Partial<Status> = {}) {
 
 export const stage = {
   slots,
-  addBackdrop(logo: string | null, company: string) {
-    Object.assign(brand, { logo, company });
+  addBackdrop(logo: string | null, company: string, { colours, ...print }: SitePrint & { colours: string[] }) {
+    Object.assign(brand, { logo, company, print, colours });
     backdrops++;
     update();
+    wake?.();
     return () => {
       backdrops--;
       update();
@@ -70,6 +73,18 @@ export const stage = {
   },
   live: (live: boolean) => update({ live }),
   fail: () => update({ off: true, live: false }),
+  /** While something blurs the scene, drawing it over and over only slows slower phones down. */
+  rest: (resting: boolean) => update({ resting }),
+  /** Resolves once the shirt is on screen, or it is clear that there will be none. */
+  ready: () => new Promise<void>((resolve) => {
+    const check = () => {
+      if (!status.live && !status.off) return;
+      listeners.delete(check);
+      resolve();
+    };
+    listeners.add(check);
+    check();
+  }),
   onWake(fn: (() => void) | null) {
     wake = fn;
   },
@@ -96,5 +111,5 @@ const subscribe = (fn: () => void) => {
   listeners.add(fn);
   return () => void listeners.delete(fn);
 };
-const server: Status = { wanted: false, off: false, live: false };
+const server: Status = { wanted: false, off: false, live: false, resting: false };
 export const useStage = () => useSyncExternalStore(subscribe, () => status, () => server);

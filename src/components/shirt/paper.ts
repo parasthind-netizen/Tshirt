@@ -1,17 +1,7 @@
 import * as THREE from 'three';
-import { luminance } from '@/lib/colour';
+import { H, W, family, inks, paintFront, silhouette, type SitePrint } from './front-sheet';
 
-/** Canvas "print sheets" for shirts that have no approved artwork yet: 12 × 16 inches at 100 px per inch. */
-const W = 1200;
-const H = 1600;
 const MARGIN = 50;
-
-const inks = (shirt: string) => (luminance(shirt) > 0.22 ? { ink: '#0b1d3a', accent: '#1f6fb5' } : { ink: '#f4f8ff', accent: '#a9dcff' });
-
-const family = () => getComputedStyle(document.documentElement).getPropertyValue('--font-print').trim() || 'Impact, sans-serif';
-
-/** The shirt-printing face has to be ready before a canvas can use it. */
-export const printFaceReady = () => document.fonts.load(`100px ${family()}`).then(() => undefined, () => undefined);
 
 function sheet() {
   const canvas = document.createElement('canvas');
@@ -49,26 +39,6 @@ function poster(ctx: CanvasRenderingContext2D, text: string, box: { x: number; y
   return box.y + lines.length * size * 1.13;
 }
 
-/** A logo drawn for a dark site would vanish on a white shirt, so print its shape in ink. Null if it has no transparency. */
-async function silhouette(url: string, ink: string) {
-  const image = new Image();
-  image.src = url;
-  await image.decode();
-  const canvas = document.createElement('canvas');
-  canvas.width = 800;
-  canvas.height = Math.max(1, Math.round((800 * image.naturalHeight) / image.naturalWidth));
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-  const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  let clear = 0;
-  for (let i = 3; i < data.length; i += 4) if (data[i] < 40) clear++;
-  if (clear < data.length / 4 / 10) return null;
-  ctx.globalCompositeOperation = 'source-in';
-  ctx.fillStyle = ink;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  return canvas;
-}
-
 export function createPaper() {
   const front = sheet();
   const back = sheet();
@@ -77,38 +47,14 @@ export function createPaper() {
   return {
     front: front.texture,
     back: back.texture,
-    /** Logo over company name, like the printed front. */
-    drawFront(shirt: string, logo: string | null, company: string) {
+    drawFront(shirt: string, logo: string | null, company: string, at: SitePrint) {
       const { ink } = inks(shirt);
-      const key = `${ink}|${logo}|${company}`;
+      const key = [ink, logo, company, at.widthIn, at.xIn, at.topIn, at.gapIn].join('|');
       if (key === frontKey) return;
       frontKey = key;
-      const { ctx, texture } = front;
-      const [first, ...rest] = company.split(' ');
       const draw = (mark: HTMLCanvasElement | null) => {
-        ctx.clearRect(0, 0, W, H);
-        const width = 500;
-        let y = 150;
-        if (mark) {
-          const shape = mark.width / mark.height;
-          const w = shape > 2 ? width : Math.min(width * 0.46, width * 0.5 * shape);
-          ctx.drawImage(mark, (W - w) / 2, y, w, w / shape);
-          y += w / shape + 28;
-        }
-        ctx.fillStyle = ink;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'alphabetic';
-        let lead = 0;
-        for (const line of [first, rest.join(' ')].filter(Boolean)) {
-          ctx.font = `100px ${family()}`;
-          const size = Math.min(lead || width * 0.45, (100 * width) / ctx.measureText(line.toUpperCase()).width);
-          lead ||= size;
-          ctx.font = `${size}px ${family()}`;
-          y += size * 0.86;
-          ctx.fillText(line.toUpperCase(), W / 2, y);
-          y += size * 0.3;
-        }
-        texture.needsUpdate = true;
+        paintFront(front.ctx, mark, ink, company, at);
+        front.texture.needsUpdate = true;
       };
       draw(null);
       if (logo) silhouette(logo, ink).then((mark) => mark && frontKey === key && draw(mark), () => {});

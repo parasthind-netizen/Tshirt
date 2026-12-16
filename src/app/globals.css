@@ -133,41 +133,74 @@
   :root:has(.dock) { --dock: calc(4.9rem + env(safe-area-inset-bottom)); }
 }
 
-/* ── The doll on the welcome screen, and her speech bubble ── */
-@layer components {
-  .bubble { position: relative; padding: 0.8rem 1rem; border-radius: 20px; background: var(--ink); color: var(--bg); box-shadow: 0 24px 60px -24px rgb(0 0 0 / 0.8); }
-  /* Points at her: to the right beside her on phones, down from above on wide screens. */
-  .bubble::after { content: ''; position: absolute; right: -0.5rem; bottom: 2.4rem; width: 1.3rem; height: 1.3rem; border-radius: 4px; background: inherit; transform: rotate(45deg) skew(8deg, 8deg); }
-  @media (min-width: 64rem) { .bubble { padding: 1.2rem 1.4rem; } }
-  @media (min-width: 64rem), (min-width: 40rem) and (orientation: landscape) {
-    .bubble::after { right: calc(50% - 0.65rem); bottom: -0.5rem; }
-  }
-}
-.doll { overflow: visible; }
+/* ── The welcome screen: the doll comes out of her house, speaks, and the page comes into focus ── */
+/* Blurs everything behind her until she steps aside. */
+.veil { position: absolute; inset: 0; z-index: 10; pointer-events: none; background: color-mix(in srgb, var(--bg) 58%, transparent); backdrop-filter: blur(22px); }
+[data-act='aside'] .veil, [data-act='done'] .veil { opacity: 0; transition: opacity 2.4s ease-in-out; }
+[data-act='done'] .veil { visibility: hidden; transition: opacity 2.4s ease-in-out, visibility 0s 1.6s; }
+
+.doll-scene { position: absolute; inset: 0 0 auto; height: 100svh; z-index: 15; overflow: hidden; pointer-events: none; transition: opacity 0.9s ease, filter 0.9s ease, scale 0.9s ease; }
+[data-act='speak'] .doll-scene { filter: blur(9px); opacity: 0.4; scale: 0.94; }
+[data-act='aside'] .doll-scene, [data-act='done'] .doll-scene { filter: blur(9px); opacity: 0; scale: 0.94; }
+[data-act='done'] .doll-scene { visibility: hidden; }
+.house { position: absolute; left: 50%; bottom: 45svh; width: clamp(11rem, 33svh, 19rem); height: auto; translate: -50% 7%; overflow: visible; }
+/* The way from her door to the front of the screen. */
+.doll-path { position: absolute; left: 50%; top: 54svh; bottom: 0; width: min(120vw, 70rem); translate: -50% 0; clip-path: polygon(48.2% 0, 51.8% 0, 78% 100%, 22% 100%); background: linear-gradient(to bottom, rgb(255 217 138 / 0.5), color-mix(in srgb, var(--accent) 22%, transparent) 45%, transparent); }
+.house-door { transform-origin: 124px 262px; transition: transform 0.6s cubic-bezier(0.4, 0, 0.2, 1); }
+.welcome:not([data-act='load'], [data-act='knock']) .house-door { transform: scaleX(0.16) skewY(-9deg); }
+
+.doll-actor { position: absolute; left: 0; top: 0; height: min(78svh, 112vw); aspect-ratio: 320 / 420; transform-origin: 0 0; opacity: 0; }
+.doll-caption { position: absolute; z-index: 30; left: 50%; top: calc(100svh - 1.25rem); translate: -50% -100%; width: min(34rem, calc(100vw - 2rem)); padding: 0.8rem 1.1rem; border-radius: 18px; text-align: center; font-weight: 650; background: var(--ink); color: var(--bg); box-shadow: 0 24px 60px -24px rgb(0 0 0 / 0.8); }
+
+.doll { display: block; overflow: visible; transition: rotate 0.3s ease; }
 .doll-arm { transform-origin: 124px 250px; }
+.doll-rest { transform-origin: 212px 250px; }
 .doll-hand { transform-origin: 46px 208px; }
 .doll-head { transform-origin: 168px 222px; }
 .doll-body { transform-origin: 168px 404px; }
+.doll-leg { transform-origin: 140px 336px; }
 .doll-eyes { transform-origin: 168px 160px; }
 .doll-mouth { transform-origin: 168px 187px; }
+.doll-joy { opacity: 0; }
 @media (prefers-reduced-motion: no-preference) {
-  .bubble { animation: bubble-in 0.55s cubic-bezier(0.2, 1.4, 0.4, 1) 0.7s both; }
-  .doll { animation: doll-in 0.7s cubic-bezier(0.2, 1.3, 0.4, 1) 0.25s both; }
-  .doll-arm { animation: doll-wave 3.2s ease-in-out 0.8s infinite; }
-  .doll-hand { animation: doll-hand 3.2s ease-in-out 0.86s infinite; }
-  .doll-head { animation: doll-nod 3.2s ease-in-out 0.8s infinite; }
+  .doll-arm { animation: doll-wave 3.2s ease-in-out infinite; }
+  .doll-hand { animation: doll-hand 3.2s ease-in-out 0.06s infinite; }
+  .doll-head { animation: doll-nod 3.2s ease-in-out infinite; }
   .doll-body { animation: doll-breathe 3.2s ease-in-out infinite; }
   .doll-eyes { animation: doll-blink 4.3s linear infinite; }
-  .doll[data-speaking] .doll-mouth { animation: doll-talk 0.17s ease-in-out infinite alternate; }
+  /* --talk follows the loudness of her voice, so her mouth rests when she does. */
+  .doll[data-speaking] .doll-mouth { transform: scale(calc(0.88 + 0.14 * var(--talk, 0)), calc(0.34 + 0.8 * var(--talk, 0))); transition: transform 0.06s linear; }
+  .doll:is([data-pose='run'], [data-pose='left']) {
+    .doll-leg { animation: doll-step 0.36s ease-in-out infinite; }
+    g + g > .doll-leg { animation-delay: -0.18s; }
+    .doll-body { animation: doll-bounce 0.18s ease-in-out infinite alternate; }
+    .doll-head { animation: doll-sway 0.36s ease-in-out infinite alternate; }
+    .doll-arm { animation: doll-swing 0.36s ease-in-out infinite alternate; }
+    .doll-rest { animation: doll-swing-back 0.36s ease-in-out infinite alternate; }
+    .doll-hand { animation: none; }
+  }
+  .doll[data-pose='left'] { rotate: -7deg; }
+  .doll[data-pose='happy']:not([data-speaking]) {
+    .doll-joy { animation: doll-joy 5.2s step-end infinite; }
+    .doll-eyes { animation: doll-joy-eyes 5.2s step-end infinite; }
+  }
+  .house-window { animation: house-light 2.2s ease-in-out infinite alternate; }
+  .house-heart { animation: house-heart 3.9s ease-out infinite; transform-origin: 219px 36px; }
 }
-@keyframes bubble-in { from { opacity: 0; transform: scale(0.7); } }
-@keyframes doll-in { from { opacity: 0; transform: translateY(3rem); } }
 @keyframes doll-wave { 0%, 72%, 100% { transform: rotate(0deg); } 12%, 36%, 60% { transform: rotate(5deg); } 24%, 48% { transform: rotate(-17deg); } }
 @keyframes doll-hand { 0%, 72%, 100% { transform: rotate(0deg); } 12%, 36%, 60% { transform: rotate(14deg); } 24%, 48% { transform: rotate(-16deg); } }
 @keyframes doll-nod { 0%, 76%, 100% { transform: rotate(0deg); } 18%, 60% { transform: rotate(-4deg); } }
 @keyframes doll-breathe { 50% { transform: scale(1.008, 0.988); } }
-@keyframes doll-talk { to { transform: scale(0.86, 0.42); } }
 @keyframes doll-blink { 0%, 93%, 100% { transform: scaleY(1); } 96.5% { transform: scaleY(0.08); } }
+@keyframes doll-step { 0%, 100% { transform: translateY(4px); } 50% { transform: translateY(-27px) scaleY(0.92); } }
+@keyframes doll-bounce { from { transform: translateY(2px); } to { transform: translateY(-13px); } }
+@keyframes doll-sway { from { transform: rotate(-3.5deg); } to { transform: rotate(3.5deg); } }
+@keyframes doll-swing { from { transform: rotate(-48deg); } to { transform: rotate(-92deg); } }
+@keyframes doll-swing-back { from { transform: rotate(12deg); } to { transform: rotate(-42deg); } }
+@keyframes doll-joy { 0%, 30%, 62%, 100% { opacity: 0; } 12%, 44% { opacity: 1; } }
+@keyframes doll-joy-eyes { 0%, 30%, 62%, 100% { opacity: 1; } 12%, 44% { opacity: 0; } }
+@keyframes house-light { to { opacity: 0.72; } }
+@keyframes house-heart { 0% { opacity: 0; transform: translateY(6px) scale(0.4); } 20% { opacity: 1; } 100% { opacity: 0; transform: translate(14px, -46px) scale(1.15); } }
 
 /* While the welcome screen is open, only the shirt shows behind it. */
 [data-welcome] .portal-shell { opacity: 0; }

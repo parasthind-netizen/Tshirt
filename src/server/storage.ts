@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
-import { GetObjectCommand, HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
 import { db, type Db } from './db';
 import { env } from './env';
@@ -14,6 +14,7 @@ interface Store {
   get(key: string): Promise<Buffer>;
   stream(key: string, range?: { start: number; end: number }): Promise<ReadableStream>;
   exists(key: string): Promise<boolean>;
+  remove(key: string): Promise<void>;
 }
 
 function localStore(): Store {
@@ -44,6 +45,7 @@ function localStore(): Store {
       return Readable.toWeb(createReadStream(at(key), range)) as ReadableStream;
     },
     exists: (key) => fs.stat(at(key)).then(() => true, () => false),
+    remove: (key) => fs.rm(at(key), { force: true }),
   };
 }
 
@@ -78,6 +80,9 @@ function s3Store(): Store {
         if ((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 404) return false;
         throw error;
       }
+    },
+    async remove(key) {
+      await client.send(new DeleteObjectCommand(at(key)));
     },
   };
 }

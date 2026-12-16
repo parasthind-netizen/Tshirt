@@ -95,6 +95,7 @@ export async function saveDraft(actor: Actor, id: string, input: { order: string
 export async function publishIn(tx: Tx, actor: Actor, id: string) {
   const chain = await lockChain(tx, id);
   if (chain.status !== 'DRAFT' && chain.status !== 'SCHEDULED') throw new AppError('This chain is already published.');
+  if ((await getSetting('method', tx)).kind !== 'chain') throw new AppError('Everyone chooses their own teammates now, so no chain can start. You can change that under Event Settings.');
   const { errors } = await checkOrder(tx, chain.teamId, chain.memberOrder);
   if (errors.length) throw new AppError(errors.join(' '));
   // Questions are copied, so later edits to the form never change a chain in progress.
@@ -281,6 +282,8 @@ export async function cancelChain(actor: Actor, chainId: string) {
 // ── Worker duties ──
 
 export async function publishDueChains() {
+  // While everybody writes freely, a scheduled chain waits.
+  if ((await getSetting('method')).kind !== 'chain') return;
   const due = await db.chain.findMany({ where: { status: 'SCHEDULED', scheduledAt: { lte: new Date() } }, include: { team: true } });
   for (const chain of due) {
     try {

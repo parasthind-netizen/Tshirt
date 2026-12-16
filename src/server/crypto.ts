@@ -13,17 +13,20 @@ export function safeEqual(a: string, b: string) {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-export function encryptSecret(plain: string) {
+/** Each kind of secret has its own key, so one can never be read as another. */
+type Purpose = 'smtp-credential' | 'ai-key';
+
+export function encryptSecret(plain: string, purpose: Purpose = 'smtp-credential') {
   const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', key('smtp-credential'), iv);
+  const cipher = createCipheriv('aes-256-gcm', key(purpose), iv);
   const body = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
   return ['v1', iv, cipher.getAuthTag(), body].map((p) => (typeof p === 'string' ? p : p.toString('base64url'))).join('.');
 }
 
-export function decryptSecret(sealed: string) {
+export function decryptSecret(sealed: string, purpose: Purpose = 'smtp-credential') {
   const [version, iv, tag, body] = sealed.split('.');
   if (version !== 'v1') throw new Error('Unknown credential format');
-  const decipher = createDecipheriv('aes-256-gcm', key('smtp-credential'), Buffer.from(iv, 'base64url'));
+  const decipher = createDecipheriv('aes-256-gcm', key(purpose), Buffer.from(iv, 'base64url'));
   decipher.setAuthTag(Buffer.from(tag, 'base64url'));
   return Buffer.concat([decipher.update(Buffer.from(body, 'base64url')), decipher.final()]).toString('utf8');
 }

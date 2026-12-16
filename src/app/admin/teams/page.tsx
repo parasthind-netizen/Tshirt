@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: 'Departments & Teams' };
 
 export default async function Teams() {
   await requireAdmin();
-  const [requests, departments, { timezone }] = await Promise.all([
+  const [requests, departments, { timezone }, { kind }] = await Promise.all([
     db.teamRequest.findMany({ where: { status: 'PENDING' }, include: { employee: { include: { team: true, department: true } } }, orderBy: { createdAt: 'asc' } }),
     db.department.findMany({
       orderBy: { name: 'asc' },
@@ -20,13 +20,13 @@ export default async function Teams() {
         teams: { orderBy: [{ archived: 'asc' }, { name: 'asc' }], include: { employees: { where: { active: true }, orderBy: { fullName: 'asc' } }, chains: { orderBy: { createdAt: 'desc' }, take: 1 } } },
       },
     }),
-    getSetting('event'),
+    getSetting('event'), getSetting('method'),
   ]);
   const names = departments.map((d) => d.name);
   const teams = departments.flatMap((d) => d.teams.filter((t) => !t.archived).map((t) => ({ id: t.id, name: t.name, department: d.name })));
   return (
     <>
-      <PageHead title="Departments & Teams" actions={<TeamEditor departments={names} />}>Each team runs one circular feedback chain.</PageHead>
+      <PageHead title="Departments & Teams" actions={<TeamEditor departments={names} />}>{kind === 'open' ? 'People choose whom to write to within their own team.' : 'Each team runs one circular feedback chain.'}</PageHead>
       {requests.length > 0 && (
         <section className="mb-9">
           <h2 className="mb-3">Team requests</h2>
@@ -56,7 +56,7 @@ export default async function Teams() {
                     <li key={t.id} className={`glass flex flex-col p-5 ${t.archived ? 'opacity-60' : ''}`}>
                       <div className="flex items-start justify-between gap-3">
                         <h3>{t.name}</h3>
-                        {t.archived ? <Pill>Archived</Pill> : chain ? <Link href={`/admin/chains/${chain.id}`}><Pill tone={chain.status === 'COMPLETE' ? 'ok' : chain.status === 'ACTIVE' ? 'accent' : 'neutral'}>Chain {chain.status.toLowerCase()}</Pill></Link> : <Pill>No chain</Pill>}
+                        {t.archived ? <Pill>Archived</Pill> : chain ? <Link href={`/admin/chains/${chain.id}`}><Pill tone={chain.status === 'COMPLETE' ? 'ok' : chain.status === 'ACTIVE' ? 'accent' : 'neutral'}>Chain {chain.status.toLowerCase()}</Pill></Link> : kind === 'chain' && <Pill>No chain</Pill>}
                       </div>
                       <p className="mt-2 flex-1 text-[0.95rem] text-muted">{t.employees.map((e) => e.fullName).join(', ') || 'No members yet'}</p>
                       <div className="mt-4"><TeamEditor departments={names} team={{ id: t.id, name: t.name, departmentName: d.name, archived: t.archived }} /></div>

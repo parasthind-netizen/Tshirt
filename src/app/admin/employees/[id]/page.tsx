@@ -4,12 +4,13 @@ import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { EmployeeEditor } from '@/components/admin/employee-editor';
 import { PeopleActions } from '@/components/admin/people-actions';
-import { RawFeedback } from '@/components/admin/raw-feedback';
+import { RawFeedback, RawNotes } from '@/components/admin/raw-feedback';
 import { ReopenSelection } from '@/components/admin/reopen-selection';
 import { Timeline } from '@/components/admin/timeline';
 import { Empty, PageHead, Pill } from '@/components/ui/bits';
 import { formatWhen } from '@/lib/dates';
 import { db } from '@/server/db';
+import { noteCounts, notesAmong } from '@/server/notes';
 import { revisionRef } from '@/server/exports';
 import { selectionWindow, STATUS_LABEL } from '@/server/orders';
 import { requireAdmin } from '@/server/session';
@@ -47,6 +48,10 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
   const stillOpen = selectionWindow({ deadline: event.selectionDeadline, reopened: false, status: order?.status }).open;
   // Chains from before they were re-enrolled are kept for teammates, and are not theirs any more.
   const current = (t: { chain: { publishedAt: Date | null } }) => !t.chain.publishedAt || t.chain.publishedAt >= e.enrolledAt;
+  const [counts, notes] = await Promise.all([e.teamId && e.active ? noteCounts([e.teamId]) : null, notesAmong(db, [id])]);
+  const count = counts?.get(id);
+  const about = notes.filter((n) => n.recipientId === id && n.submittedAt >= e.enrolledAt).length;
+  const names = new Map((await db.employee.findMany({ where: { id: { in: notes.flatMap((n) => [n.authorId, n.recipientId]) } }, select: { id: true, fullName: true } })).map((p) => [p.id, p.fullName]));
   const turns = [
     ...e.turnsGiven.filter(current).map((t) => ({ ...t, text: `Gives feedback to ${t.recipient.fullName}` })),
     ...e.turnsReceived.filter(current).map((t) => ({ ...t, text: `Receives feedback from ${t.author.fullName}` })),
@@ -116,12 +121,30 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
               );
             })}
           </ul>
-        ) : <div className="glass"><Empty title="No designs yet">Three drafts are created when their team completes its chain.</Empty></div>}
+        ) : <div className="glass"><Empty title="No designs yet">{count ? 'Three designs are made once they have written to and heard from enough teammates.' : 'Three drafts are created when their team completes its chain.'}</Empty></div>}
       </section>
 
       <section className="mt-9">
         <h2 className="mb-3">Feedback</h2>
-        <div className="glass">
+        {(count || notes.length > 0) && (
+          <div className="glass mb-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+              <p>{count?.need ? <>Has written to <strong>{count.wrote.length}</strong> of {count.need} teammates, and heard from <strong>{count.heard.length}</strong> of {count.need}.</> : 'Wrote to teammates of their own choice.'}</p>
+              {user.canReviewFeedback && about > 0 && <RawNotes employeeId={id} />}
+            </div>
+            {notes.length > 0 && (
+              <ul className="divide-y divide-line border-t border-line">
+                {notes.map((n) => (
+                  <li key={n.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+                    <p>{n.authorId === id ? <>Wrote to <Link className="link" href={`/admin/employees/${n.recipientId}`}>{names.get(n.recipientId)}</Link></> : <>Heard from <Link className="link" href={`/admin/employees/${n.authorId}`}>{names.get(n.authorId)}</Link></>}</p>
+                    <p className="text-[0.9rem] text-muted">{formatWhen(n.submittedAt, tz)}{n.submittedAt < e.enrolledAt && ', before they started over'}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+        {(!count || turns.length > 0) && <div className="glass">
           {turns.length ? (
             <ul className="divide-y divide-line">
               {turns.map((t) => {
@@ -138,7 +161,7 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
               })}
             </ul>
           ) : <Empty title="Not in a chain yet">Assignments appear here when their team’s chain is published.</Empty>}
-        </div>
+        </div>}
       </section>
 
       <section className="mt-9"><h2 className="mb-3">Activity</h2><div className="glass" data-testid="employee-activity"><Timeline entries={activity} tz={tz} /></div></section>

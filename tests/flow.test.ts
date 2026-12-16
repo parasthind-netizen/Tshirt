@@ -285,7 +285,7 @@ describe('designs, order and export', () => {
     setId = set.id;
     expect(set.designs).toHaveLength(3);
     expect(set.designs.every((d) => d.revisions.length === 1)).toBe(true);
-    expect(set.feedback.authorId).toBe(people.rohan.employeeId);
+    expect(set.feedback!.authorId).toBe(people.rohan.employeeId);
     const text = JSON.stringify(set.designs.map((d) => d.currentRevision!.spec));
     expect(text).toContain('Nishtha keeps the lights on');
     expect(text).not.toContain('Asha keeps the lights on'); // what Nishtha wrote about Asha
@@ -511,7 +511,7 @@ describe('re-enroll, disable and delete', () => {
     // Asha's designs come from what Nishtha wrote.
     expect(await db.designSet.findUnique({ where: { employeeId: idOf('asha') } })).toEqual(ashaSet);
     expect(await db.shirtOrder.findUnique({ where: { employeeId: idOf('asha') }, include: { revisions: true } })).toEqual(ashaOrder);
-    await designs.generateDesigns(ashaSet.chainId);
+    await designs.generateDesigns(ashaSet.chainId!);
     expect(await db.designSet.count({ where: { employeeId: idOf('nishtha') } })).toBe(0);
   });
   it('lets them register again and take part in a new chain', async () => {

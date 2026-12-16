@@ -1,4 +1,5 @@
 import type { Issue } from '@/lib/design-spec';
+import { SLIP, symbolPaths, type SymbolName } from '@/lib/symbols';
 import { arcPaths, capHeight, linePath, measure, type FontName } from './fonts';
 
 /** All drawing happens in hundredths of an inch, inside a box whose origin is the print-safe area. */
@@ -50,18 +51,25 @@ function fit(font: FontName, text: string, box: Box, max: number, min: number, l
 
 const fill = (colour: string, d: string) => (d ? `<path fill="${colour}" d="${d}"/>` : '');
 
-export function quote(text: Text, box: Box, c: Ink, face: FontName): Drawing {
+/** A symbol in both inks, with its upper left corner at x, y. */
+function symbolMark(name: SymbolName, x: number, y: number, size: number, c: Ink) {
+  const { outline, filled } = symbolPaths(name);
+  return `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${(size / 24).toFixed(4)})"><path fill="${c.accent}" transform="translate(${SLIP} ${SLIP})" d="${filled}"/><path fill="none" stroke="${c.ink}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="${outline}"/></g>`;
+}
+
+export function quote(text: Text, box: Box, c: Ink, face: FontName, symbol: SymbolName | null = null): Drawing {
   const issues: Issue[] = [];
   const head = text.headline.toUpperCase();
   const markSize = 420;
-  const markHeight = 165;
+  const symbolSize = Math.min(380, box.h * 0.26);
+  const markHeight = symbol ? symbolSize : 165;
   const leading = 1.13;
-  const fitted = fit(face, head, { w: box.w, h: box.h * 0.6 }, 250, 62, leading);
+  const fitted = fit(face, head, { w: box.w, h: box.h * (symbol ? 0.46 : 0.6) }, 250, 62, leading);
   if (fitted.overflow) issues.push(overflow('headline'));
   const cap = capHeight(face);
 
-  let body = fill(c.accent, linePath({ font: 'serif', text: '“', size: markSize, x: -14, y: 298 }));
-  let y = markHeight + 30 + fitted.size * cap;
+  let body = symbol ? symbolMark(symbol, -symbolSize * 0.06, 0, symbolSize, c) : fill(c.accent, linePath({ font: 'serif', text: '“', size: markSize, x: -14, y: 298 }));
+  let y = markHeight + (symbol ? 48 : 30) + fitted.size * cap;
   for (const line of fitted.lines) {
     body += fill(c.ink, linePath({ font: face, text: line, size: fitted.size, x: 0, y }));
     y += fitted.size * leading;
@@ -113,11 +121,13 @@ function balance(words: string[], n: number, face: FontName) {
   return lines;
 }
 
-export function stack(text: Text, box: Box, c: Ink, face: FontName): Drawing {
+export function stack(text: Text, box: Box, c: Ink, face: FontName, symbol: SymbolName | null = null): Drawing {
   const issues: Issue[] = [];
   const words = text.headline.toUpperCase().split(/\s+/).filter(Boolean);
   const gap = 34;
-  const room = box.h * 0.68;
+  const symbolSize = symbol ? Math.min(300, box.h * 0.2) : 0;
+  const crest = symbol ? symbolSize + 44 : 0;
+  const room = box.h * 0.68 - crest;
   const fontFor = (i: number): FontName => (i % 2 ? (face === 'label' ? 'display' : 'label') : face);
 
   // Every line is set to the full measure, so the number of lines decides the block height.
@@ -137,8 +147,14 @@ export function stack(text: Text, box: Box, c: Ink, face: FontName): Drawing {
   const lines = best?.lines ?? [];
   if (lines.some((l) => l.size < 60)) issues.push(overflow('headline'));
 
-  let y = 0;
+  let y = crest;
   let body = '';
+  if (symbol) {
+    // The symbol sits between two double rules, like the crest on a letterhead.
+    const reach = (box.w - symbolSize) / 2 - 46;
+    for (const x of [0, box.w - reach]) body += `<rect x="${x.toFixed(1)}" y="${(symbolSize / 2 - 17).toFixed(1)}" width="${reach.toFixed(1)}" height="18" fill="${c.ink}"/><rect x="${x.toFixed(1)}" y="${(symbolSize / 2 + 11).toFixed(1)}" width="${reach.toFixed(1)}" height="6" fill="${c.accent}"/>`;
+    body += symbolMark(symbol, (box.w - symbolSize) / 2, 0, symbolSize, c);
+  }
   lines.forEach((l, i) => {
     y += l.size * capHeight(l.font) + (i ? gap : 0);
     body += fill(i % 2 ? c.accent : c.ink, linePath({ font: l.font, text: l.text, size: l.size, x: box.w / 2, y, align: 'middle' }));
@@ -173,7 +189,7 @@ const star = (x: number, y: number, r: number) =>
     return `${(x + Math.cos(a) * q).toFixed(2)} ${(y + Math.sin(a) * q).toFixed(2)}`;
   }).join('L')}Z`;
 
-export function badge(text: Text, box: Box, c: Ink, face: FontName): Drawing {
+export function badge(text: Text, box: Box, c: Ink, face: FontName, symbol: SymbolName | null = null): Drawing {
   const issues: Issue[] = [];
   const size = Math.min(box.w, box.h);
   const r = size / 2;
@@ -207,18 +223,22 @@ export function badge(text: Text, box: Box, c: Ink, face: FontName): Drawing {
   const cap = capHeight(face);
   const usable = inner - 46;
   const ornament = 60;
+  const symbolSize = symbol ? inner * 0.52 : 0;
+  // With a symbol above them, the words move down by half of what it takes.
+  const drop = symbol ? (symbolSize + 40) / 2 : 0;
   let chosen: { lines: string[]; size: number } | undefined;
-  for (let s = 260; s >= 48 && !chosen; s -= 4) {
+  for (let s = symbol ? 200 : 260; s >= 48 && !chosen; s -= 4) {
     for (const width of [1.75, 1.6, 1.4, 1.2, 1]) {
       const { lines, broke } = wrap(face, copy, s, usable * width);
       const leading = s * 1.12;
       const total = (lines.length - 1) * leading + s * cap;
       const inside = lines.every((line, i) => {
-        const top = -total / 2 + i * leading;
+        const top = drop - total / 2 + i * leading;
         const reach = Math.max(Math.abs(top), Math.abs(top + s * cap));
-        return reach < usable - ornament * 0.5 && (measure(face, line) * s) / 2 <= Math.sqrt(usable ** 2 - reach ** 2);
+        return reach < usable - (symbol ? 0 : ornament * 0.5) && (measure(face, line) * s) / 2 <= Math.sqrt(usable ** 2 - reach ** 2);
       });
-      if (!broke && inside) {
+      const crown = total / 2 - drop + symbolSize + 40;
+      if (!broke && inside && (!symbol || crown < usable + 10)) {
         chosen = { lines, size: s };
         break;
       }
@@ -231,10 +251,11 @@ export function badge(text: Text, box: Box, c: Ink, face: FontName): Drawing {
   const { lines, size: s } = chosen;
   const total = (lines.length - 1) * s * 1.12 + s * cap;
   lines.forEach((line, i) => {
-    body += fill(c.ink, linePath({ font: face, text: line, size: s, x: cx, y: r - total / 2 + s * cap + i * s * 1.12, align: 'middle' }));
+    body += fill(c.ink, linePath({ font: face, text: line, size: s, x: cx, y: r + drop - total / 2 + s * cap + i * s * 1.12, align: 'middle' }));
   });
   const free = usable - total / 2;
-  if (free > 110) {
+  if (symbol) body += symbolMark(symbol, cx - symbolSize / 2, r + drop - total / 2 - 40 - symbolSize, symbolSize, c);
+  else if (free > 110) {
     const y = r + total / 2 + Math.min(free * 0.5, 90);
     const top = r - total / 2 - Math.min(free * 0.5, 90);
     body += fill(c.accent, `${star(cx, y, 20)}${star(cx - 62, y, 13)}${star(cx + 62, y, 13)}`);

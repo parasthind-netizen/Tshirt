@@ -1,6 +1,6 @@
 # Techsara Feedback Chain & T-Shirt Reveal
 
-Each team passes feedback around a circle. The words written about you become three T-shirt designs, you pick one, and it is revealed in 3D. Admins run the event from a dashboard and export print files for the vendor.
+Teammates write feedback about each other, either one after another round a circle, or all at once to teammates they choose. The words written about you become three T-shirt designs, you pick one, and it is revealed in 3D. Admins run the event from a dashboard and export print files for the vendor.
 
 Next.js, TypeScript, PostgreSQL, Prisma, Tailwind CSS and React Three Fiber, with a separate Node worker for schedules, reminders, email, design drafts and vendor ZIPs.
 
@@ -41,7 +41,7 @@ To use your own Postgres, set `DATABASE_URL` in `.env`.
 npm run typecheck
 npm test            # rules, concurrency, email queue and export, against a real temporary database
 npm run build
-npm run test:e2e    # the full event in Chrome, against the production build and worker
+npm run test:e2e    # the full event in Chrome, against the production build and worker. Add “-- --open” for only the second way to give feedback
 ```
 
 The browser test saves screenshots in `tests/e2e/output`. All tests use their own databases and never touch your local data.
@@ -110,7 +110,8 @@ For S3 file storage instead of the local volume, attach an instance role with [d
 3. **Event Settings**: set the order cutoff, and the vendor’s print size and DPI.
 4. **Email & Templates**: save the SMTP server and send a test.
 5. **Employees**: import the roster.
-6. **Feedback Chains**: chains start by themselves. Choose a date after which teams stop waiting for people who have not registered, or leave it empty.
+6. **Event Settings, How feedback is given**: choose between feedback chains and “Everyone picks teammates”. For the second, save a Claude API key there too.
+7. **Feedback Chains**: chains start by themselves. Choose a date after which teams stop waiting for people who have not registered, or leave it empty.
 
 Set print size and logos before approving designs. Approved artwork is frozen, so later changes apply only to new revisions.
 
@@ -118,6 +119,8 @@ Set print size and logos before approving designs. Approved artwork is frozen, s
 
 - **Live pages.** Open pages update within a second or two of a change. A database trigger on the activity log announces every change when it commits, `/api/live` passes the notice on to the pages it concerns (employees: themselves, their team and event settings; admins: everything), and the page fetches itself again. The notice never says what changed. Anything typed or selected stays, and the reveal is left alone while it plays. Record new kinds of changes with `log()` and they are announced too.
 - **Automatic chains.** With “Start chains automatically” on (the default), a team’s chain starts within seconds of its last member registering, in a random order. Nothing starts before the event’s start date or after its end. A draft starts the same way, in its saved order, when the last person in it registers; a draft made when everyone had already registered waits for the admin. Two or more people who join late or start over get a chain of their own, and one person alone gets a chain with one teammate. Cancelling a chain holds that team back until an admin sets up a new chain, lets it start by itself again, or re-enrolls someone in it. Until the chain starts, people who have registered see their team’s circle, with who has registered and who is still missing. Someone who never registers holds up their team until the date under Feedback Chains, or until their account is disabled.
+- **Everyone picks teammates.** The other method, chosen under Event Settings. Everybody writes to at least three teammates (the number can be changed; in a smaller team it is everybody else), in any order and all at the same time. Until enough have written, a person sees only how many letters have arrived. Then they see who wrote and what. A T-shirt is made once someone has both written and heard enough. The list of teammates starts with those who need it most, in an order that gives everybody enough when people follow it; if someone is left short, others are asked by email. Disabled accounts are not waited for, and after the closing date one letter is enough. When the method is switched, running chains finish and no new ones start. The rules are in `src/server/notes.ts`.
+- **Words by Claude.** With an API key saved under Event Settings, Claude (`claude-opus-5-5`) turns what several teammates wrote into three ideas, each a symbol, a title, a line and a sentence, one for each design. Names, email addresses and phone numbers are replaced before the text leaves the server. If Claude cannot be reached, the worker tries three times over a few minutes and then uses built-in lines, chosen by matching words; the settings page says so and can have them written again. The 42 symbols come from Lucide (ISC licence) and are printed in both ink colours. Feedback chains do not use Claude.
 - **One turn at a time.** A database index allows only one open turn per chain, and each submission locks the chain. Reopening an earlier turn pauses the open one, which then gets a fresh deadline.
 - **One 3D shirt.** The employee pages share a single 3D scene. Pages mark where the shirt should be and it moves there. Slow computers get a lower resolution, then a still shirt. People who ask for less motion get a still shirt, and devices without 3D get pictures.
 - **Codes.** Sign-in codes are sent while the person waits, over at most four open connections per copy of the website. When many people ask together they wait in line for a few seconds, and a code that the mail server refuses for the moment is tried again twice.
@@ -131,8 +134,8 @@ Set print size and logos before approving designs. Approved artwork is frozen, s
 - **Default designs.** One front for everyone (logo with company name, logo, text or artwork) and three backs. Without a print logo the site logo is used, and on shirts where it would not show, its shape is printed in one colour. Changes apply to new designs, and to everyone who has not ordered yet if you choose to. Ordered shirts never change by themselves.
 - **Shirt types.** The type is recorded on the order and vendor sheet. Pictures and the 3D reveal always show a round-neck shirt.
 - **Orders.** Every submission is a new order revision. Changing an exported order flags it, and the next ZIP names the revision it replaces. Once marked Ordered, only an admin can reopen it.
-- **Who can read feedback.** Its author, and admins with “Can read feedback”. Each opening is logged. Designs contain excerpts, so any admin can see the printed words.
-- **Automatic emails.** Every step sends one: registration, turn opened, reminders before each deadline, circle complete, T-shirt released, reminders before the order cutoff, order received, and shirt arrived. The invitation to register goes out at the event start, and only after you switch it on, because it reaches everyone on the roster.
+- **Who can read feedback.** Its author, and admins with “Can read feedback”. Where everyone picks teammates, also the person it is about, once enough teammates have written; the form says so. Each opening is logged. Designs contain excerpts, so any admin can see the printed words.
+- **Automatic emails.** Every step sends one: registration, turn opened or time to write, reminders, circle complete or feedback ready to read, T-shirt released, reminders before the order cutoff, order received, and shirt arrived. The invitation to register goes out at the event start, and only after you switch it on, because it reaches everyone on the roster.
 - **Email.** Codes send immediately and are never stored or logged. Event emails are queued, tried up to five times, and sent once. If a send is interrupted and the outcome is unknown, it is marked failed for an admin to retry rather than risk a duplicate.
 - **Printable characters.** The built-in fonts cover Latin scripts. Emoji and other scripts are flagged and block approval; upload artwork for those.
 
@@ -140,11 +143,11 @@ Set print size and logos before approving designs. Approved artwork is frozen, s
 
 | Path | What |
 |---|---|
-| `src/server/` | Event rules: auth, roster, chains, designs, orders, exports, email |
+| `src/server/` | Event rules: auth, roster, chains, notes to chosen teammates, words, designs, orders, exports, email |
 | `src/server/art/` | Artwork layouts, print renderer, mockups |
 | `src/components/shirt/` | The shared 3D shirt, and the reveal |
 | `src/app/` | Employee portal, admin dashboard, protected file routes |
 | `worker/` | Background jobs |
 | `scripts/build-shirt-mesh.ts` | Generates the shirt model. Run `npm run build:shirt` after changing it, then `npm run build:email-art` |
 
-Bundled fonts use the SIL Open Font License; see `assets/fonts`.
+Bundled fonts use the SIL Open Font License; see `assets/fonts`. The printed symbols are from [Lucide](https://lucide.dev) (ISC).

@@ -228,6 +228,25 @@ html.lenis { height: auto; }
 @keyframes comet { to { stroke-dashoffset: -100; } }
 .comet { animation: comet 5s linear infinite; }
 
+@layer components {
+  .mate { display: flex; align-items: center; gap: 0.9rem; width: 100%; padding: 0.8rem 0.95rem; border-radius: 16px; border: 1px solid var(--line); background: color-mix(in srgb, black 16%, transparent); transition: background-color 0.15s, border-color 0.15s, translate 0.15s; }
+  .mate:hover { background: var(--glass-strong); border-color: color-mix(in srgb, var(--accent) 55%, transparent); translate: 0 -1px; }
+}
+
+/* ── Letters from teammates: sealed until enough have written ── */
+.letters { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); gap: 1.5rem 1.1rem; max-width: 46rem; }
+.letters svg { filter: drop-shadow(0 22px 26px rgb(0 0 0 / 0.45)); }
+.letters li:nth-child(3n + 1) svg { rotate: -4deg; }
+.letters li:nth-child(3n + 2) svg { rotate: 2.5deg; translate: 0 -0.5rem; }
+.letters li:nth-child(3n) svg { rotate: -1.5deg; }
+.letter-open { background: linear-gradient(165deg, #fff, color-mix(in srgb, var(--accent) 30%, white)); color: var(--bg); box-shadow: 0 26px 50px -30px rgb(0 0 0 / 0.9); }
+@media (prefers-reduced-motion: no-preference) {
+  .letter-in { animation: letter-in 0.9s cubic-bezier(0.2, 1.1, 0.3, 1) both; }
+  .letter-in:nth-child(2) { animation-delay: 0.12s; }
+  .letter-in:nth-child(3) { animation-delay: 0.24s; }
+}
+@keyframes letter-in { from { opacity: 0; transform: translateY(-5rem) rotate(9deg) scale(0.9); } }
+
 /* ── Movement tied to scrolling. Browsers without it show the finished state. ── */
 @media (prefers-reduced-motion: no-preference) {
   @supports (animation-timeline: view()) {

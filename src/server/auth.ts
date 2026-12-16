@@ -6,6 +6,7 @@ import { asJson, db, type Db, type Tx } from './db';
 import { sendOtpEmail, queueEmail } from './email';
 import { env } from './env';
 import { AppError } from './errors';
+import { writesNow } from './notes';
 import { getSetting } from './settings';
 import { hashSetupCode, setupCodeHash } from './setup-code';
 import { claimTeam, employeeSnapshot } from './teams';
@@ -158,7 +159,7 @@ async function completeRegistration(tx: Tx, input: z.infer<typeof registrationIn
     action: 'employee.registered', summary: team.pending ? `Registered and asked to join “${input.teamName}”` : `Registered in ${team.name}`,
     employeeId: employee.id, entity: ['Employee', employee.id], before, after: await employeeSnapshot(tx, employee.id),
   });
-  await queueEmail(tx, 'registration_confirmed', { key: `registered:${employee.id}`, employeeId: employee.id });
+  if (!(await writesNow(tx, employee.id))) await queueEmail(tx, 'registration_confirmed', { key: `registered:${employee.id}`, employeeId: employee.id });
   return user;
 }
 

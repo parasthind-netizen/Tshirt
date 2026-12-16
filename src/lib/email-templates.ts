@@ -1,7 +1,7 @@
 export const VARIABLES = {
   first_name: 'Asha', event_title: 'Techsara Feedback Chain', team_name: 'Sakshi Team', recipient_name: 'Rohan Mehta',
   feedback_deadline: '18 Dec 2026, 6:00 pm IST', selection_deadline: '22 Dec 2026, 6:00 pm IST', site_url: 'https://event.example.com',
-  employee_name: 'Asha Patel', order_reference: 'TS-0007', shirt_summary: 'Design 2, size M, Navy', code: '482913', code_minutes: '10',
+  employee_name: 'Asha Patel', teammates: '3 teammates', order_reference: 'TS-0007', shirt_summary: 'Design 2, size M, Navy', code: '482913', code_minutes: '10',
 } as const;
 export type Variable = keyof typeof VARIABLES;
 
@@ -28,7 +28,7 @@ export const TEMPLATES = defineTemplates({
   invitation: {
     label: 'Invitation to register', when: 'The event starts, to everyone on the roster who has not registered', off: true, variables: COMMON,
     subject: '{{event_title}}: register to get your T-shirt',
-    banner: 'welcome', body: '# You’re invited\n\nHi {{first_name}},\n\nThe event has started. Register with your company email, write a few good words about one teammate, and their words about you become your T-shirt.\n\n[Register now]({{site_url}}/register)',
+    banner: 'welcome', body: '# You’re invited\n\nHi {{first_name}},\n\nThe event has started. Register with your company email, write a few good words about your teammates, and what they write about you becomes your T-shirt.\n\n[Register now]({{site_url}}/register)',
   },
   registration_confirmed: {
     label: 'Registration confirmed', when: 'Registration is complete', variables: [...COMMON, 'team_name'],
@@ -55,10 +55,30 @@ export const TEMPLATES = defineTemplates({
     subject: '{{team_name}} finished the feedback chain',
     banner: 'circle', body: '# Circle complete\n\nHi {{first_name}},\n\nEveryone in {{team_name}} has given and received feedback. We’re turning the words written about you into three T-shirt designs and will email you when they’re ready.',
   },
+  notes_open: {
+    label: 'Time to write', when: 'Someone can write to their teammates, when everyone chooses their own', variables: [...COMMON, 'team_name', 'teammates'],
+    subject: 'Your turn: write to {{teammates}}',
+    banner: 'turn', body: '# Time to write\n\nHi {{first_name}},\n\nChoose **{{teammates}}** in {{team_name}} and tell each of them what they do well. A few honest lines are enough. Your teammates are doing the same for you, and their words become your T-shirt.\n\n[Write feedback]({{site_url}}/portal/feedback)',
+  },
+  notes_reminder: {
+    label: 'Writing reminder', when: 'Someone still has to write to teammates they chose themselves', variables: [...COMMON, 'team_name', 'teammates'],
+    subject: 'Reminder: {{teammates}} to go',
+    banner: 'turn', body: '# {{teammates}} to go\n\nHi {{first_name}},\n\nWrite to **{{teammates}}** in {{team_name}} and your part is done. Your T-shirt is made as soon as you have written and your teammates have written about you.\n\n[Write feedback]({{site_url}}/portal/feedback)',
+  },
+  notes_wanted: {
+    label: 'A teammate is still waiting', when: 'Too few people are left to write to a teammate', variables: [...COMMON, 'team_name', 'recipient_name'],
+    subject: 'Could you write to {{recipient_name}} too?',
+    banner: 'turn', body: '# One more?\n\nHi {{first_name}},\n\nThank you for writing to your teammates. **{{recipient_name}}** has not heard from enough people yet, and cannot get a T-shirt without it. Could you write a few lines about them as well?\n\n[Write to {{recipient_name}}]({{site_url}}/portal/feedback)',
+  },
+  notes_ready: {
+    label: 'Feedback is ready to read', when: 'Enough teammates have written about someone', variables: [...COMMON, 'team_name', 'teammates'],
+    subject: '{{teammates}} wrote about you',
+    banner: 'circle', body: '# Read what they wrote\n\nHi {{first_name}},\n\n**{{teammates}}** in {{team_name}} wrote about you. You can now see who wrote, and what they said.\n\n[Read my feedback]({{site_url}}/portal#about-you)',
+  },
   designs_ready: {
     label: 'T-shirt released', when: 'Someone’s three designs are released', variables: [...COMMON, 'selection_deadline'],
     subject: 'Your T-shirt has been released: submit your final design',
-    banner: 'designs', body: '# Your T-shirt is here to see\n\nHi {{first_name}},\n\nYour T-shirt has been released in three designs, made from what a teammate wrote about you.\n\nNow submit your final design to be printed: pick one, choose your size and colour, and press **Submit for Printing** by **{{selection_deadline}}**.\n\n[Choose my T-shirt]({{site_url}}/portal/designs)',
+    banner: 'designs', body: '# Your T-shirt is here to see\n\nHi {{first_name}},\n\nYour T-shirt has been released in three designs, made from what was written about you.\n\nNow submit your final design to be printed: pick one, choose your size and colour, and press **Submit for Printing** by **{{selection_deadline}}**.\n\n[Choose my T-shirt]({{site_url}}/portal/designs)',
   },
   selection_reminder: {
     label: 'Shirt selection reminder', when: 'Before the selection deadline', variables: [...COMMON, 'selection_deadline'],

@@ -12,9 +12,9 @@ const RANK = { DRAFT: 0, APPROVED: 1, RELEASED: 2 };
 
 export default async function Designs() {
   await requireAdmin();
-  const [sets, colour, { auto }] = await Promise.all([
+  const [sets, colour, { auto }, { kind }] = await Promise.all([
     db.designSet.findMany({ include: { employee: { include: { team: true, order: true } }, designs: { include: { currentRevision: true }, orderBy: { slot: 'asc' } } } }),
-    db.shirtColour.findFirst({ orderBy: [{ active: 'desc' }, { sort: 'asc' }] }), getSetting('release'),
+    db.shirtColour.findFirst({ orderBy: [{ active: 'desc' }, { sort: 'asc' }] }), getSetting('release'), getSetting('method'),
   ]);
   const hex = (colour?.hex ?? '#1b2a4a').slice(1).toLowerCase();
   const view = sets.map((s) => ({
@@ -45,7 +45,7 @@ export default async function Designs() {
             </li>
           ))}
         </ul>
-      ) : <div className="glass"><Empty title="No designs yet">Three drafts appear here for each person when their team completes its chain.</Empty></div>}
+      ) : <div className="glass"><Empty title="No designs yet">{kind === 'open' ? 'Three designs appear here for each person who has written to and heard from enough teammates.' : 'Three drafts appear here for each person when their team completes its chain.'}</Empty></div>}
     </>
   );
 }

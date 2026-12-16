@@ -1,9 +1,10 @@
 import { startChains } from '@/server/chain-start';
 import { publishDueChains, remindOpenTurns } from '@/server/chains';
 import { db } from '@/server/db';
-import { generatePendingDesigns, releaseAutomatically } from '@/server/designs';
+import { generatePendingDesigns, makeNoteDesigns, releaseAutomatically } from '@/server/designs';
 import { deliverQueuedEmail } from '@/server/email';
 import { buildNextExport, requeueExports } from '@/server/exports';
+import { notifyWriters } from '@/server/notes';
 import { remindSelections } from '@/server/orders';
 import { drawAhead } from '@/server/pictures';
 import { inviteEmployees } from '@/server/roster';
@@ -50,10 +51,12 @@ await Promise.all([
   every(5, 'scheduled chains', publishDueChains),
   every(5, 'automatic chains', () => startChains()),
   every(15, 'turn reminders', () => remindOpenTurns()),
+  every(5, 'writing emails', () => notifyWriters()),
   every(60, 'selection reminders', () => remindSelections()),
   every(30, 'invitations', () => inviteEmployees()),
   every(3, 'design drafts', async () => {
     await generatePendingDesigns();
+    await makeNoteDesigns();
     await releaseAutomatically();
   }),
   every(5, 'design pictures', () => drawAhead()),

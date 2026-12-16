@@ -12,6 +12,7 @@ import sharp from 'sharp';
 import { ensureLocalEnv } from '../../scripts/lib-env';
 import { startMailCatcher } from '../../scripts/lib-mail';
 import { hashSetupCode } from '@/server/setup-code';
+import { AI_PORT, chooseTeammates } from './open';
 
 ensureLocalEnv();
 await import('dotenv/config');
@@ -33,7 +34,7 @@ await sql.connect();
 await sql.query('DROP DATABASE IF EXISTS techsara_e2e WITH (FORCE)');
 await sql.query('CREATE DATABASE techsara_e2e');
 await sql.end();
-const env = { ...process.env, DATABASE_URL: url.toString(), APP_URL: BASE, MAIL_CATCHER_URL: 'smtp://localhost:12025', STORAGE_DRIVER: 'local', LOCAL_STORAGE_DIR: './.data/e2e-storage', ADMIN_SETUP_CODE_HASH: hashSetupCode('E2E-SETUP-CODE') };
+const env = { ...process.env, DATABASE_URL: url.toString(), APP_URL: BASE, MAIL_CATCHER_URL: 'smtp://localhost:12025', STORAGE_DRIVER: 'local', LOCAL_STORAGE_DIR: './.data/e2e-storage', ADMIN_SETUP_CODE_HASH: hashSetupCode('E2E-SETUP-CODE'), AI_BASE_URL: `http://127.0.0.1:${AI_PORT}` };
 if (spawnSync('npx prisma migrate deploy', { env, shell: true, stdio: 'pipe' }).status !== 0) throw new Error('Migration failed');
 const { inbox } = await startMailCatcher(12025, 18026);
 const db = new pg.Client({ connectionString: url.toString() });
@@ -161,8 +162,16 @@ try {
   ok(true, 'the setup code signs the admin in without any email');
   await setup.context.close();
 
-  console.log('\n1. Import, register, publish');
   const a = admin.page;
+  const kit = { a, person, q, ok, until, mail, inbox, lastMail, codeTo, shot, enter, loaded };
+  // npm run test:e2e -- --open checks only the second way to give feedback.
+  if (process.argv.includes('--open')) {
+    await chooseTeammates(kit);
+    ok(!problems.length, `no browser errors${problems.length ? `:\n${[...new Set(problems)].join('\n')}` : ''}`);
+    throw new Error('Only the second method was checked');
+  }
+
+  console.log('\n1. Import, register, publish');
   await a.goto('/admin/employees');
   await a.getByRole('button', { name: 'Import roster' }).click();
   const csv = fs.readFileSync('demo/roster.csv', 'utf8') + `X,Copy,${mail('nishtha').toUpperCase()},Engineering,,Yes\nY,Outsider,someone@gmail.com,Engineering,,Yes\n`;
@@ -891,6 +900,7 @@ try {
     if (!people[name].page.url().endsWith('/login')) throw new Error(`${name} is still signed in after being deleted`);
   }
   ok(true, 'and nobody is still signed in');
+  await chooseTeammates(kit);
   // Pages that were open when their owner was signed out may still have asked for a picture.
   problems.splice(0, problems.length, ...problems.filter((p) => !/\/portal.*Failed to load resource.*401/.test(p)));
   ok(!problems.length, `no browser errors${problems.length ? `:\n${[...new Set(problems)].join('\n')}` : ''}`);

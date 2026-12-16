@@ -22,3 +22,7 @@ export function duration(minutes: number) {
   const hours = Math.floor((m % 1440) / 60);
   return `${Math.floor(m / 1440)} days${hours ? ` ${hours} h` : ''}`;
 }
+
+/** Feedback starts with the event and ends with it. Without dates it is always on. */
+export const eventPhase = ({ startsAt, endsAt }: { startsAt: string | null; endsAt: string | null }, now = new Date()) =>
+  startsAt && new Date(startsAt) > now ? 'before' : endsAt && new Date(endsAt) <= now ? 'after' : 'during';

@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ChainStart, LetTeamStart, StartChain } from '@/components/admin/chain-actions';
+import { NoteBoard } from '@/components/admin/note-board';
 import { Empty, PageHead, Pill } from '@/components/ui/bits';
 import { duration, formatWhen } from '@/lib/dates';
 import { nameList, planStart, startRules, startView } from '@/server/chain-start';
@@ -13,7 +14,7 @@ const CHAIN_TONE = { DRAFT: 'neutral', SCHEDULED: 'warn', ACTIVE: 'accent', COMP
 const ORDER = { ACTIVE: 0, SCHEDULED: 1, DRAFT: 2, COMPLETE: 3, CANCELLED: 4 };
 
 export default async function Chains() {
-  await requireAdmin();
+  const user = await requireAdmin();
   const [chains, teams, { timezone }, rules, all] = await Promise.all([
     db.chain.findMany({ include: { team: { include: { department: true } }, turns: { where: { status: { not: 'CANCELLED' } }, include: { author: true, recipient: true }, orderBy: { position: 'asc' } } }, orderBy: { createdAt: 'desc' } }),
     db.team.findMany({ where: { archived: false, chains: { none: { status: { in: ['DRAFT', 'SCHEDULED', 'ACTIVE'] } } }, OR: [{ chains: { none: { status: 'COMPLETE' } } }, { employees: { some: { active: true, designSet: null } } }] }, include: { department: true, employees: { where: { active: true }, select: { designSet: { select: { id: true } } } }, _count: { select: { chains: { where: { status: 'COMPLETE' } } } } }, orderBy: { name: 'asc' } }),
@@ -33,14 +34,20 @@ export default async function Chains() {
   };
   const late = (c: (typeof chains)[number]) => c.turns.find((t) => t.status === 'OPEN' && c.status === 'ACTIVE' && t.deadlineAt! < now);
   const sorted = [...chains].sort((a, b) => Number(!!late(b)) - Number(!!late(a)) || ORDER[a.status] - ORDER[b.status]);
-  return (
+  const head = !rules.chains ? <NoteBoard canRead={user.canReviewFeedback} /> : (
     <>
       <PageHead title="Feedback Chains">Everyone writes to one teammate and hears from another. One turn is open at a time in each team.</PageHead>
       <ChainStart
         key={rules.startBy ?? ''} on={rules.auto} startBy={rules.startBy} tz={timezone} ready={[...plans.values()].filter((p) => p.state === 'ready').length}
         notYet={rules.when === 'before' ? `The event starts ${formatWhen(rules.startsAt, timezone)}. No chain starts by itself before that.` : rules.when === 'after' ? 'The event has ended, so no new chain starts by itself. You can change the dates under Event Settings.' : null}
       />
-      {teams.length > 0 && (
+    </>
+  );
+  if (!rules.chains && !sorted.length) return head;
+  return (
+    <>
+      {head}
+      {rules.chains && teams.length > 0 && (
         <section className="mb-9">
           <h2 className="mb-3">{rules.auto ? 'Teams that have not started' : 'Teams that need a chain'}</h2>
           <ul className="glass divide-y divide-line">
@@ -53,6 +60,7 @@ export default async function Chains() {
           </ul>
         </section>
       )}
+      {!rules.chains && <h2 className="mb-3 mt-10">Feedback chains from before</h2>}
       <div className="glass">
         {sorted.length ? (
           <div className="table-wrap">

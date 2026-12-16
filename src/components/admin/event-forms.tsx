@@ -68,7 +68,7 @@ export function DomainsForm({ domains }: { domains: string[] }) {
 
 const ROLES = { headline: 'Main line on the shirt', strength: 'Strength', example: 'Supporting excerpt', none: 'Not used on the shirt' } as const;
 
-export function FeedbackRules({ initial, activeChains }: { initial: Settings['feedback']; activeChains: number }) {
+export function FeedbackRules({ initial, activeChains, chains }: { initial: Settings['feedback']; activeChains: number; chains: boolean }) {
   const [questions, setQuestions] = useState(initial.questions);
   const [hours, setHours] = useState(String(initial.turnDurationMinutes / 60));
   const [turnReminders, setTurnReminders] = useState(initial.reminderMinutesBefore.map((m) => m / 60).join(', '));
@@ -80,6 +80,7 @@ export function FeedbackRules({ initial, activeChains }: { initial: Settings['fe
   }), { success: 'Feedback rules saved.' });
   return (
     <Panel title="Feedback questions and timing" pending={pending} button="Save feedback rules" onSave={save}>
+      {!chains && <Notice tone="accent"><p>These questions and turns are for feedback chains, which are not in use now. The shirt selection reminders always apply.</p></Notice>}
       {activeChains > 0 && <Notice tone="accent"><p>{activeChains} running {activeChains === 1 ? 'chain keeps' : 'chains keep'} the questions and turn length they were published with. Changes apply to new chains. Reminder times apply to every open turn.</p></Notice>}
       <ol className="space-y-4">
         {questions.map((q, i) => (

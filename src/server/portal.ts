@@ -3,6 +3,7 @@ import { formatWhen } from '@/lib/dates';
 import { nameList, planStart, startRules, startView } from './chain-start';
 import { parseQuestions } from './chains';
 import { db } from './db';
+import { noteState } from './notes';
 import { selectionWindow } from './orders';
 import { getSetting } from './settings';
 import { readAsset } from './storage';
@@ -27,10 +28,13 @@ async function gathering(employeeId: string, teamId: string, timezone: string) {
   return say(missing.length ? `${team.name} is ready to start.` : `Everyone in ${team.name} has registered.`, soon, 'Nearly there');
 }
 
-/** Everything the portal shows, scoped to one employee. Never includes feedback written about them. */
+/**
+ * Everything the portal shows, scoped to one employee. Feedback written about them is included only where everybody
+ * chooses their own teammates, and only once enough of them have written.
+ */
 export async function portalState(employeeId: string) {
-  const [event, employee] = await Promise.all([
-    getSetting('event'),
+  const [event, { kind }, employee] = await Promise.all([
+    getSetting('event'), getSetting('method'),
     db.employee.findUniqueOrThrow({
       where: { id: employeeId },
       include: {
@@ -40,15 +44,17 @@ export async function portalState(employeeId: string) {
       },
     }),
   ]);
+  const open = kind === 'open';
   const turn = await db.chainTurn.findFirst({
-    where: { authorId: employeeId, status: { not: 'CANCELLED' }, chain: { status: { in: ['ACTIVE', 'COMPLETE'] }, publishedAt: { gte: employee.enrolledAt } } }, orderBy: { chain: { publishedAt: 'desc' } },
+    where: { authorId: employeeId, status: { not: 'CANCELLED' }, chain: { ...(open ? { OR: [{ status: 'ACTIVE' }, { status: 'COMPLETE', designsGeneratedAt: null }] } : { status: { in: ['ACTIVE', 'COMPLETE'] } }), publishedAt: { gte: employee.enrolledAt } } }, orderBy: { chain: { publishedAt: 'desc' } },
     include: { recipient: true, feedback: { where: { current: true } }, chain: { include: { team: true, turns: { where: { status: { not: 'CANCELLED' } }, orderBy: { position: 'asc' }, include: { author: { select: { id: true, fullName: true } } } } } } },
   });
   const released = employee.designSet?.status === 'RELEASED' ? employee.designSet : null;
   const order = employee.order;
   return {
     event, employee, order, current: order?.revisions[0] ?? null,
-    gathering: !turn && employee.team ? await gathering(employeeId, employee.team.id, event.timezone) : null,
+    open, notes: open && !turn && employee.team ? await noteState(employeeId, employee.team.id) : null,
+    gathering: !open && !turn && employee.team ? await gathering(employeeId, employee.team.id, event.timezone) : null,
     turn: turn && { ...turn, questions: parseQuestions(turn.chain.questions) },
     designs: released ? released.designs.filter((d) => d.approvedRevision).map((d) => ({ slot: d.slot, revisionId: d.approvedRevision!.id })) : null,
     window: selectionWindow({ deadline: event.selectionDeadline, reopened: released?.selectionReopened ?? false, status: order?.status }),

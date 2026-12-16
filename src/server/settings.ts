@@ -16,7 +16,7 @@ export async function getSetting<K extends SettingKey>(key: K, client: Db = db):
 
 const LABELS: Record<SettingKey, string> = {
   event: 'event details', feedback: 'feedback rules', branding: 'logo settings',
-  music: 'background music', print: 'print specification', designDefaults: 'default T-shirt designs', shirtChoice: 'what employees can change', release: 'how designs are released', chains: 'how feedback chains start', smtp: 'email server',
+  music: 'background music', print: 'print specification', designDefaults: 'default T-shirt designs', shirtChoice: 'what employees can change', release: 'how designs are released', chains: 'how feedback chains start', method: 'how feedback is given', ai: 'Claude AI', smtp: 'email server',
 };
 
 export async function updateSetting<K extends SettingKey>(actor: Actor, key: K, patch: Partial<Settings[K]>): Promise<Settings[K]> {
@@ -29,7 +29,7 @@ export async function updateSetting<K extends SettingKey>(actor: Actor, key: K, 
     const change = diff(before as Record<string, unknown>, after as Record<string, unknown>);
     if (change.changed) {
       for (const side of [change.before, change.after]) {
-        if ('passwordEnc' in side) side.passwordEnc = side.passwordEnc ? '(credential saved)' : '(no credential)';
+        for (const secret of ['passwordEnc', 'keyEnc']) if (secret in side) side[secret] = side[secret] ? '(credential saved)' : '(no credential)';
       }
       await log(tx, actor, {
         action: `settings.${key}`, summary: `Updated ${LABELS[key]}`, entity: ['Setting', key],

@@ -5,6 +5,8 @@ import { Slider, Swatches } from '@/components/admin/design-controls';
 import { FileInput } from '@/components/admin/file-input';
 import { Field, Notice, Pill } from '@/components/ui/bits';
 import { useAction } from '@/components/ui/use-action';
+import { SymbolMark } from '@/components/symbol';
+import { SYMBOL_NAMES, symbolMeans } from '@/lib/symbols';
 import { FONTS, LAYOUTS, type DesignSpec, type Issue, type Layout } from '@/lib/design-spec';
 
 type Revision = { id: string; number: number; by: string; at: string; note: string | null; approved: boolean; spec: DesignSpec };
@@ -114,6 +116,13 @@ export function DesignEditor({ designs, colours, defaultLogo, print }: Props) {
           {spec.layout === 'artwork' ? uploads('backArtwork', 'Back artwork') : (
             <>
               <Field label="Lettering">{(p) => <select {...p} className="input" value={spec.font} onChange={(e) => set({ font: e.target.value as DesignSpec['font'] })}>{Object.entries(FONTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>}</Field>
+              <details className="rounded-xl border border-line px-4 py-3">
+                <summary className="flex items-center gap-3 font-medium">{spec.symbol ? <SymbolMark name={spec.symbol} className="size-8" /> : null}{spec.symbol ? 'Change the symbol' : 'Add a symbol'}</summary>
+                <div className="mt-3 grid grid-cols-6 gap-1.5" role="radiogroup" aria-label="Symbol">
+                  {SYMBOL_NAMES.map((name) => <button key={name} type="button" role="radio" aria-checked={spec.symbol === name} aria-label={name} title={`${name}: ${symbolMeans(name)}`} className={`grid aspect-square place-items-center rounded-lg border ${spec.symbol === name ? 'border-accent bg-[var(--glass-strong)]' : 'border-transparent hover:bg-[var(--glass-strong)]'}`} onClick={() => set({ symbol: name })}><SymbolMark name={name} className="size-8" /></button>)}
+                </div>
+                {spec.symbol && <button type="button" className="btn btn-quiet btn-sm mt-3" onClick={() => set({ symbol: null })}>No symbol</button>}
+              </details>
               <Field label="Headline">{(p) => <textarea {...p} className="input" rows={2} maxLength={160} value={spec.text.headline} onChange={(e) => set({ text: { ...spec.text, headline: e.target.value } })} />}</Field>
               <Field label={spec.layout === 'badge' ? 'Top arc' : 'Supporting text'}>{(p) => <textarea {...p} className="input" rows={2} maxLength={160} value={spec.text.support} onChange={(e) => set({ text: { ...spec.text, support: e.target.value } })} />}</Field>
               <Field label={spec.layout === 'badge' ? 'Bottom arc' : 'Footer'}>{(p) => <input {...p} className="input" maxLength={60} value={spec.text.footer} onChange={(e) => set({ text: { ...spec.text, footer: e.target.value } })} />}</Field>

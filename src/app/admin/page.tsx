@@ -30,10 +30,10 @@ export default async function Overview() {
   ]);
   const stats: [label: string, value: string | number, detail: string, href: string, attention?: boolean][] = [
     ['Registered', `${o.registered} of ${o.rostered}`, 'active employees', '/admin/employees?show=unregistered'],
-    ['Feedback still to come', o.pendingTurns, o.overdue.length ? `${o.overdue.length} overdue` : 'none overdue', '/admin/chains', o.overdue.length > 0],
+    o.open ? ['Feedback still to come', o.notesToCome + o.pendingTurns, o.writing ? `${o.writing} ${o.writing === 1 ? 'person has' : 'people have'} to write` : 'everyone has written', '/admin/chains'] : ['Feedback still to come', o.pendingTurns, o.overdue.length ? `${o.overdue.length} overdue` : 'none overdue', '/admin/chains', o.overdue.length > 0],
     ['Designs awaiting review', o.review, o.approved ? `${o.approved} approved, not released` : 'sets of three', '/admin/designs', o.review > 0],
     ['Yet to choose a shirt', o.waiting, 'designs released', '/admin/employees?show=unselected'],
-    ['Orders ready to export', o.ready, o.revised ? `${o.revised} need a revised export` : `${o.orders} orders in total`, '/admin/orders', o.ready > 0],
+    ['Orders ready to export', o.ready, o.revised ? `${o.revised} need a revised export` : `${o.orders} ${o.orders === 1 ? 'order' : 'orders'} in total`, '/admin/orders', o.ready > 0],
   ];
   const mode = mailMode(smtp);
   const setup = [

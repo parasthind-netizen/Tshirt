@@ -70,7 +70,7 @@ function FrontFields({ front, set, logos, tone, pending, act }: { front: FrontTe
 
 type Tab = 'front' | Key;
 
-export function DesignDefaults({ saved, colours, waiting, ordered, logos }: { saved: Settings['designDefaults']; colours: Colour[]; waiting: number; ordered: number; logos: Logos }) {
+export function DesignDefaults({ saved, colours, waiting, ordered, logos, symbols }: { /** Whether new designs come with a symbol: they do when everyone picks teammates. */ symbols: boolean; saved: Settings['designDefaults']; colours: Colour[]; waiting: number; ordered: number; logos: Logos }) {
   const [form, setForm] = useState(saved);
   const [tab, setTab] = useState<Tab>('front');
   const [colourId, setColour] = useState(colours[0]?.id ?? '');
@@ -90,7 +90,7 @@ export function DesignDefaults({ saved, colours, waiting, ordered, logos }: { sa
   useEffect(() => {
     const id = ++request.current;
     const timer = setTimeout(async () => {
-      const r = await previewDesign(specFromTemplate(t, SAMPLE, { firstName: 'Asha', team: 'Sakshi Team' }, form.front), colourId).catch(() => null);
+      const r = await previewDesign(specFromTemplate(t, SAMPLE, { firstName: 'Asha', team: 'Sakshi Team' }, form.front, symbols ? 'lighthouse' : null), colourId).catch(() => null);
       if (r?.ok && id === request.current) setShot({ ...r.data, for: wanted });
     }, 350);
     return () => clearTimeout(timer);
@@ -147,6 +147,7 @@ export function DesignDefaults({ saved, colours, waiting, ordered, logos }: { sa
                 </>
               ) : (
                 <>
+                  {symbols && <label className="flex items-center gap-3"><input type="checkbox" className="check" checked={t.symbol} onChange={(e) => set({ symbol: e.target.checked })} />Print a symbol that fits the words</label>}
                   {words('Headline', 'headlineFrom', 'headlineText')}
                   {words(t.layout === 'badge' ? 'Top arc' : 'Supporting text', 'supportFrom', 'supportText')}
                   <Field label={t.layout === 'badge' ? 'Bottom arc' : 'Footer'} hint="{{first_name}} and {{team_name}} are filled in for each person.">{(p) => <input {...p} className="input" maxLength={60} value={t.footer} onChange={(e) => set({ footer: e.target.value })} />}</Field>

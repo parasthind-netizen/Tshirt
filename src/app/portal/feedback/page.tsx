@@ -1,13 +1,16 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { Avatar } from '@/components/portal/avatar';
 import { Countdown } from '@/components/portal/countdown';
 import { ShirtSlot } from '@/components/shirt/stage-host';
 import { formatWhen } from '@/lib/dates';
 import type { Answer } from '@/server/chains';
 import { portalState } from '@/server/portal';
 import { requireEmployee } from '@/server/session';
+import { fillPrompt, NOTE_MAX, NOTE_MIN, people, type NoteState } from '@/server/notes';
 import { FeedbackForm } from './form';
+import { Writer } from './writer';
 
 export const metadata: Metadata = { title: 'Feedback' };
 const TITLE = 'poster words-in !text-[clamp(2.9rem,1.6rem+4.8vw,5.75rem)] !font-normal';
@@ -24,9 +27,44 @@ const Waiting = ({ title, words, children, action }: { title: string; words: str
   </section>
 );
 
+/** Everybody chooses their own teammates here. */
+function Write({ n, tz }: { n: NoteState; tz: string }) {
+  const home = <Link className="btn btn-quiet btn-hero" href="/portal#about-you">See what’s about you</Link>;
+  if (n.size < 2) return <Waiting title="You’re the first" words="Coming soon">{n.team} has nobody else yet. You can write as soon as a teammate joins.</Waiting>;
+  const open = !n.closed && n.mates.length > 0;
+  const wanting = n.mates.filter((m) => m.needs > 0).length;
+  return (
+    <>
+      <h1 className={TITLE}>{n.toWrite ? `Write to ${n.wrote ? `${n.toWrite} more` : people(n.toWrite)}` : n.wrote ? 'Thank you' : 'Good words welcome'}</h1>
+      <p className="mt-3 max-w-2xl text-muted">
+        {n.closed ?? (n.toWrite
+          ? `Choose someone in ${n.team}, tell them what they do well, and send it. Then the next one. Your T-shirt needs ${n.need === 1 ? 'one' : n.need} from you and ${n.need === 1 ? 'one' : n.need} about you.`
+          : `${n.wrote ? `You’ve written to ${people(n.wrote)}.` : 'Your T-shirt doesn’t need it, but your teammates will be glad.'}${wanting ? ` ${wanting === 1 ? `${n.mates[0].name} is` : `${wanting} teammates are`} still waiting for more, if you have a minute.` : ''}`)}
+      </p>
+      {open && <Writer need={n.need} wrote={n.wrote} toWrite={n.toWrite} min={NOTE_MIN} max={NOTE_MAX} mates={n.mates.map((m) => ({ ...m, question: fillPrompt(n.prompt, m.name) }))} />}
+      {n.sent.length > 0 && (
+        <section className={open ? 'mt-16 md:mt-24' : 'mt-10'} aria-labelledby="sent-title">
+          <h2 id="sent-title" className="poster !text-[clamp(2.2rem,1.4rem+2.6vw,3.6rem)] !font-normal">You wrote</h2>
+          <ul className="mt-5 max-w-3xl">
+            {n.sent.map((l) => (
+              <li key={l.id} className="flex gap-4 border-t border-line py-5">
+                <Avatar name={l.name} />
+                <div className="min-w-0"><p><span className="font-bold">To {l.name}</span> <span className="text-[0.95rem] text-muted">{formatWhen(l.at, tz, false)}</span></p><p className="mt-1 whitespace-pre-wrap break-words">{l.text}</p></div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <div className="mt-10">{home}</div>
+    </>
+  );
+}
+
 export default async function FeedbackPage() {
   const user = await requireEmployee();
-  const { turn, event, gathering } = await portalState(user.employeeId);
+  const { turn, event, gathering, open: choosing, notes } = await portalState(user.employeeId);
+  if (notes) return <Write n={notes} tz={event.timezone} />;
+  if (choosing && !turn) return <Waiting title="Not started yet" words="Coming soon">You can write to your teammates as soon as your team is confirmed.</Waiting>;
   if (!turn) return <Waiting title="Not started yet" words={gathering?.words ?? 'Coming soon'} action={gathering && gathering.people.length > 1 && <Link className="btn btn-quiet btn-hero" href="/portal">See your team</Link>}>{gathering ? `${gathering.lead} ${gathering.body}` : 'We’ll email you when it’s your turn to give feedback.'}</Waiting>;
   const written = turn.feedback[0]?.answers as Answer[] | undefined;
   if (turn.status === 'OPEN') {

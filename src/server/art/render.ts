@@ -172,7 +172,7 @@ export async function renderDesign(spec: DesignSpec, ctx: RenderContext): Promis
     } else {
       if (!spec.text.headline) add([{ level: 'error', code: 'empty', message: 'Add a headline.' }]);
       const colours = spec.colours[tone === 'DARK' ? 'onDark' : 'onLight'];
-      const draw = { quote, stack, badge }[spec.layout](spec.text, safe, colours, spec.font);
+      const draw = { quote, stack, badge }[spec.layout](spec.text, safe, colours, spec.font, spec.symbol);
       add(draw.issues);
       body = draw.body;
       contentH = draw.height;

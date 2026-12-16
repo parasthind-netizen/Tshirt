@@ -15,7 +15,7 @@ const SECTIONS = [
 
 export default async function AdminLayout({ children }: { children: ReactNode }) {
   const user = await requireAdmin();
-  const [{ portalLogoId, nameWithLogo }, { companyName }] = await Promise.all([getSetting('branding'), getSetting('event')]);
+  const [{ portalLogoId, nameWithLogo }, { companyName }, { kind }] = await Promise.all([getSetting('branding'), getSetting('event'), getSetting('method')]);
   return (
     <div className="mx-auto max-w-[100rem] lg:grid lg:grid-cols-[16.5rem_minmax(0,1fr)]">
       <Live admin />
@@ -24,7 +24,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
         <div className="glass flex min-h-0 flex-col p-3 lg:flex-1">
           <div className="flex items-center justify-between px-2 py-2"><span className="min-w-0"><Brand logo={portalLogoId} name={false} company={companyName} className="h-7" />{(nameWithLogo || !portalLogoId) && <span className="mt-0.5 block truncate text-[0.8rem] text-muted">{companyName}</span>}</span><span className="lg:hidden"><SignOut compact /></span></div>
           <nav aria-label="Admin" className="mt-1 flex gap-1 overflow-x-auto lg:flex-1 lg:flex-col lg:overflow-y-auto lg:overflow-x-hidden">
-            {SECTIONS.map(([href, label, Icon]) => <NavLink key={href} href={href} exact={href === '/admin'}><Icon className="size-[1.1rem] shrink-0" aria-hidden />{label}</NavLink>)}
+            {SECTIONS.map(([href, label, Icon]) => <NavLink key={href} href={href} exact={href === '/admin'}><Icon className="size-[1.1rem] shrink-0" aria-hidden />{href === '/admin/chains' && kind === 'open' ? 'Feedback' : label}</NavLink>)}
           </nav>
           <div className="mt-2 hidden items-center justify-between gap-2 border-t border-line px-2 pt-3 lg:flex">
             <div className="min-w-0"><p className="truncate font-medium">{user.name}</p>{user.employeeId ? <a className="link text-[0.85rem]" href="/portal">Open my portal</a> : <p className="hint">Admin</p>}</div>

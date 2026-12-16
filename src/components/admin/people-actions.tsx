@@ -25,7 +25,7 @@ export function PeopleActions({ people, onDone, afterDelete }: { people: Person[
 
   const open = async (mode: Mode) => {
     if (mode === 'disable') {
-      return setAsk({ mode, notes: [`${who} will be signed out and cannot sign in until you enable the account again.`, 'Their feedback, designs and order are kept.', 'If it is their turn to write, their team waits. You can change the order under Feedback Chains.'] });
+      return setAsk({ mode, notes: [`${who} will be signed out and cannot sign in until you enable the account again.`, 'Their feedback, designs and order are kept.', 'If a feedback chain is waiting for them, it goes on waiting. You can change its order under Feedback Chains.'] });
     }
     const r = await act(() => getResetImpact(ids, mode), { refresh: false });
     if (r) setAsk({ mode, notes: r.data });

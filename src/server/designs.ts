@@ -3,20 +3,30 @@ import { LAYOUTS, designSpecSchema, type DesignSpec, type Issue } from '@/lib/de
 import { log, SYSTEM, type Actor } from './activity';
 import { renderDesign, type RenderContext } from './art/render';
 import type { Answer } from './chains';
-import { asJson, db, type Tx } from './db';
+import { asJson, db, Prisma, type Tx } from './db';
 import { firstName, queueEmail } from './email';
 import { AppError } from './errors';
+import { allTeams, noteRules, notesAbout } from './notes';
 import { drawFirstLook } from './pictures';
 import { getSetting } from './settings';
 import { saveAsset } from './storage';
+import { claudeWords, printWords, ruleWords, waitsForClaude, type Words } from './words';
+import type { SymbolName } from '@/lib/symbols';
 
 export const parseIssues = (value: unknown) => (value ?? []) as Issue[];
 const hasErrors = (value: unknown) => parseIssues(value).some((i) => i.level === 'error');
 
+/** What one design is filled with. */
+type Fill = { answers: Pick<Answer, 'role' | 'value'>[]; symbol: SymbolName | null };
+/** One teammate's answers go into all three designs. */
+const fromAnswers = (answers: Answer[]): Fill[] => [1, 2, 3].map(() => ({ answers, symbol: null }));
+/** Several teammates' words have become three ideas, one for each design. */
+const fromWords = ({ ideas }: Words): Fill[] => ideas.map((i) => ({ symbol: i.symbol, answers: [{ role: 'headline', value: i.line }, { role: 'strength', value: i.title }, { role: 'example', value: i.detail }] }));
+
 /** The admin's three default designs, filled with the feedback this person received. */
-async function draftSpecs(answers: Answer[], name: string, team: string): Promise<DesignSpec[]> {
+async function draftSpecs(fills: Fill[], name: string, team: string): Promise<DesignSpec[]> {
   const { design1, design2, design3, front } = await getSetting('designDefaults');
-  return [design1, design2, design3].map((t) => specFromTemplate(t, answers, { firstName: firstName(name), team }, front));
+  return [design1, design2, design3].map((t, i) => specFromTemplate(t, fills[i].answers, { firstName: firstName(name), team }, front, fills[i].symbol));
 }
 
 export async function renderContext(): Promise<RenderContext> {
@@ -65,7 +75,7 @@ export async function generateDesigns(chainId: string) {
       await log(db, SYSTEM, { action: 'design.feedback_changed', summary: 'New feedback arrived after the designs were approved', employeeId: entry.recipientId, entity: ['DesignSet', existing.id] });
       return;
     }
-    const frozen = await Promise.all((await draftSpecs(entry.answers as Answer[], entry.recipient.fullName, chain.team.name)).map(freeze));
+    const frozen = await Promise.all((await draftSpecs(fromAnswers(entry.answers as Answer[]), entry.recipient.fullName, chain.team.name)).map(freeze));
     await db.$transaction(async (tx) => {
       const [person] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Employee" WHERE id = ${entry.recipientId} AND "enrolledAt" <= ${chain.publishedAt} FOR UPDATE`;
       if (!person) return;
@@ -95,12 +105,103 @@ export async function generatePendingDesigns() {
   }
 }
 
-/** Replace drafts with fresh ones from the latest feedback, on request, after feedback changed. */
-export async function regenerateSet(actor: Actor, setId: string) {
-  const set = await db.designSet.findUniqueOrThrow({ where: { id: setId }, include: { employee: true, chain: { include: { team: true } }, designs: true } });
-  const feedback = await db.feedback.findFirst({ where: { recipientId: set.employeeId, current: true, turn: { chainId: set.chainId } }, orderBy: { submittedAt: 'desc' } })
-    ?? await db.feedback.findUniqueOrThrow({ where: { id: set.feedbackId } });
-  const frozen = await Promise.all((await draftSpecs(feedback.answers as Answer[], set.employee.fullName, set.chain.team.name)).map(freeze));
+const namesIn = (notes: Awaited<ReturnType<typeof notesAbout>>) => notes.flatMap((n) => [n.author.fullName, n.recipient.fullName]);
+const textsIn = (notes: Awaited<ReturnType<typeof notesAbout>>) => notes.map((n) => (n.answers as Answer[]).map((a) => a.value).join('\n'));
+const linesOf = (words: unknown) => ((words as Words | null)?.ideas ?? []).map((i) => i.line);
+
+/**
+ * For the method where everybody chooses their teammates: designs for each person who has written and heard enough, and
+ * new ones for those whose words were thrown away. Claude answers a few at a time, so that a whole company finishing
+ * together is served within minutes.
+ */
+export async function makeNoteDesigns(batch = 8, together = 4) {
+  const rules = await noteRules();
+  const todo: { employee: { id: string; fullName: string; enrolledAt: Date }; team: string; setId: string | null }[] = [];
+  if (rules.open) {
+    const ready = (await allTeams(rules)).flatMap(({ team, counts }) => counts.filter((c) => c.ready && !c.person.designSet).map((c) => ({ employee: c.person, team: team.name, setId: null })));
+    // Whoever is still in a running chain gets their T-shirt from that.
+    const chained = new Set((await db.chainTurn.findMany({ where: { recipientId: { in: ready.map((r) => r.employee.id) }, status: { not: 'CANCELLED' }, chain: { OR: [{ status: 'ACTIVE' }, { status: 'COMPLETE', designsGeneratedAt: null }] } }, select: { recipientId: true } })).map((t) => t.recipientId));
+    todo.push(...ready.filter((r) => !chained.has(r.employee.id)));
+  }
+  const again = await db.designSet.findMany({ where: { feedbackId: null, words: { equals: Prisma.DbNull }, employee: { order: null } }, include: { employee: { include: { team: true } } } });
+  todo.push(...again.map((s) => ({ employee: s.employee, team: s.employee.team?.name ?? '', setId: s.id })));
+  let made = 0;
+  const one = async ({ employee, team, setId }: (typeof todo)[number]) => {
+    const notes = await notesAbout(employee.id, employee.enrolledAt);
+    if (!notes.length) return;
+    const words = await printWords({ id: employee.id, notes: textsIn(notes), names: namesIn(notes) }, !!setId);
+    if (words === 'later') return;
+    made++;
+    if (setId) return void (await replaceWords(SYSTEM, setId, words));
+    const frozen = await Promise.all((await draftSpecs(fromWords(words), employee.fullName, team)).map(freeze));
+    await db.$transaction(async (tx) => {
+      const [person] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Employee" WHERE id = ${employee.id} AND "enrolledAt" = ${employee.enrolledAt} AND "deletedAt" IS NULL FOR UPDATE`;
+      if (!person || (await tx.designSet.findUnique({ where: { employeeId: employee.id } }))) return;
+      const set = await tx.designSet.create({ data: { employeeId: employee.id, words: asJson(words), designs: { create: [1, 2, 3].map((slot) => ({ slot })) } }, include: { designs: true } });
+      for (const design of set.designs) await addRevision(tx, design.id, frozen[design.slot - 1], SYSTEM, words.by === 'claude' ? 'Written by Claude from their feedback' : 'Built-in words chosen from their feedback');
+      await log(tx, SYSTEM, { action: 'design.created', summary: `Created three design drafts from what ${notes.length === 1 ? 'a teammate' : `${notes.length} teammates`} wrote`, employeeId: employee.id, entity: ['DesignSet', set.id] });
+    });
+  };
+  const now = todo.filter((t) => !waitsForClaude(t.employee.id)).slice(0, batch);
+  for (let i = 0; i < now.length; i += together) {
+    await Promise.all(now.slice(i, i + together).map((t) => one(t).catch((error) => console.error(`[worker] designs for ${t.employee.id} failed`, error))));
+  }
+  return made;
+}
+
+/** New words for someone who has designs already. If they can see their designs, they see the new ones at once. */
+async function replaceWords(actor: Actor, setId: string, words: Words) {
+  const set = await db.designSet.findUniqueOrThrow({ where: { id: setId }, include: { employee: { include: { team: true } }, designs: true } });
+  const frozen = await Promise.all((await draftSpecs(fromWords(words), set.employee.fullName, set.employee.team?.name ?? '')).map(freeze));
+  await db.$transaction(async (tx) => {
+    for (const design of set.designs) await addRevision(tx, design.id, frozen[design.slot - 1], actor, words.by === 'claude' ? 'New words by Claude' : 'New built-in words');
+    await tx.designSet.update({ where: { id: setId }, data: { words: asJson(words) } });
+    await log(tx, actor, { action: 'design.regenerated', summary: 'Made all three designs again from their feedback', employeeId: set.employeeId, entity: ['DesignSet', setId] });
+  });
+  if (actor === SYSTEM && set.status !== 'DRAFT') await approveLatest(actor, setId);
+}
+
+/** A print problem leaves the approved version in place and the new one waiting for an admin. */
+async function approveLatest(actor: Actor, setId: string) {
+  const designs = await db.design.findMany({ where: { setId }, select: { currentRevisionId: true } });
+  await approveSet(actor, setId, designs.map((d) => d.currentRevisionId!)).catch(ignoreAppError);
+}
+
+/** Designs that got built-in words because Claude was not there. Orders stay as they are. */
+const withoutClaude = { feedbackId: null, words: { path: ['by'], equals: 'rules' }, employee: { order: null } } satisfies Prisma.DesignSetWhereInput;
+export async function wordsState() {
+  const sets = await db.designSet.findMany({ where: { feedbackId: null }, select: { words: true, createdAt: true }, orderBy: { createdAt: 'desc' } });
+  const all = sets.flatMap((s) => (s.words ? [s.words as Words] : []));
+  return { claude: all.filter((w) => w.by === 'claude').length, rules: all.filter((w) => w.by === 'rules').length, redo: await db.designSet.count({ where: withoutClaude }), waiting: sets.length - all.length, problem: all.find((w) => w.problem)?.problem ?? null };
+}
+/** Lets Claude write new words for everyone who got built-in ones. The worker does it, a few at a time. */
+export async function askClaudeAgain(actor: Actor) {
+  const { enabled, keyEnc } = await getSetting('ai');
+  if (!enabled || !keyEnc) throw new AppError('Save an API key and switch Claude on first.');
+  const { count } = await db.designSet.updateMany({ where: withoutClaude, data: { words: Prisma.DbNull } });
+  if (count) await log(db, actor, { action: 'design.words_requested', summary: `Asked Claude for new words for ${count} ${count === 1 ? 'person' : 'people'}` });
+  return count;
+}
+
+/**
+ * Replace drafts with fresh ones from the latest feedback, on request. Words from several teammates are written anew,
+ * unless `keepWords` asks only for the current layouts.
+ */
+export async function regenerateSet(actor: Actor, setId: string, keepWords = false) {
+  const set = await db.designSet.findUniqueOrThrow({ where: { id: setId }, include: { employee: { include: { team: true } }, chain: { include: { team: true } }, designs: true } });
+  if (!set.chain || !set.feedbackId) {
+    const saved = set.words as Words | null;
+    if (keepWords && !saved) return; // The worker is about to make new ones.
+    if (keepWords) return replaceWords(actor, setId, saved!);
+    const notes = await notesAbout(set.employeeId, set.employee.enrolledAt);
+    const input = { id: set.employeeId, notes: textsIn(notes), names: namesIn(notes), avoid: linesOf(saved) };
+    if (!notes.length) throw new AppError('Nothing that was written about this person counts any more.');
+    return replaceWords(actor, setId, (await claudeWords(input)) ?? ruleWords(input));
+  }
+  const { chain, chainId, feedbackId } = { ...set, chain: set.chain, chainId: set.chainId!, feedbackId: set.feedbackId };
+  const feedback = await db.feedback.findFirst({ where: { recipientId: set.employeeId, current: true, turn: { chainId } }, orderBy: { submittedAt: 'desc' } })
+    ?? await db.feedback.findUniqueOrThrow({ where: { id: feedbackId } });
+  const frozen = await Promise.all((await draftSpecs(fromAnswers(feedback.answers as Answer[]), set.employee.fullName, chain.team.name)).map(freeze));
   await db.$transaction(async (tx) => {
     for (const design of set.designs) await addRevision(tx, design.id, frozen[design.slot - 1], actor, 'Regenerated from feedback');
     await tx.designSet.update({ where: { id: setId }, data: { feedbackId: feedback.id, feedbackChanged: false } });
@@ -203,11 +304,8 @@ async function applyFront(actor: Actor, setId: string) {
 export async function applyDefaults(actor: Actor, part: 'front' | 'all' = 'all') {
   const sets = await db.designSet.findMany({ where: { employee: { order: null } }, select: { id: true, status: true } });
   const one = async (set: (typeof sets)[number]) => {
-    await (part === 'front' ? applyFront(actor, set.id) : regenerateSet(actor, set.id));
-    if (set.status === 'DRAFT') return;
-    const designs = await db.design.findMany({ where: { setId: set.id }, select: { currentRevisionId: true } });
-    // A print problem leaves the approved version in place and the new one waiting for an admin.
-    await approveSet(actor, set.id, designs.map((d) => d.currentRevisionId!)).catch(ignoreAppError);
+    await (part === 'front' ? applyFront(actor, set.id) : regenerateSet(actor, set.id, true));
+    if (set.status !== 'DRAFT') await approveLatest(actor, set.id);
   };
   for (let i = 0; i < sets.length; i += 4) await Promise.all(sets.slice(i, i + 4).map(one));
   return sets.length;

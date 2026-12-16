@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { HEX } from './colour';
+import { SYMBOL_NAMES } from './symbols';
 
 const hex = z.string().regex(HEX, 'Use a 6-digit hex colour');
 const pair = z.object({ ink: hex, accent: hex });
@@ -12,6 +13,8 @@ export const FONTS = { display: 'Bold poster', label: 'Condensed', serif: 'Class
 export const designSpecSchema = z.object({
   layout: z.enum(['quote', 'stack', 'badge', 'artwork']),
   font: z.enum(['display', 'label', 'serif', 'serifItalic']).default('display'),
+  // Printed together with the words of the built-in layouts.
+  symbol: z.enum(SYMBOL_NAMES).nullable().default(null),
   text: z.object({
     headline: z.string().trim().max(160),
     support: z.string().trim().max(160),

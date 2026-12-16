@@ -8,6 +8,7 @@ import { VoiceStatus } from '@/components/admin/voice-status';
 import { Empty, PageHead, Pill } from '@/components/ui/bits';
 import type { Prisma } from '@/generated/prisma/client';
 import { db } from '@/server/db';
+import { noteCounts } from '@/server/notes';
 import { STATUS_LABEL } from '@/server/orders';
 import { voiceState } from '@/server/voice';
 import { requireAdmin } from '@/server/session';
@@ -18,6 +19,12 @@ const SHOW: Record<string, [string, Prisma.EmployeeWhereInput]> = {
   active: ['Active', { active: true }], registered: ['Registered', { active: true, registeredAt: { not: null } }], unregistered: ['Not registered', { active: true, registeredAt: null }],
   noteam: ['No team', { active: true, teamId: null }], unselected: ['No shirt chosen', { active: true, designSet: { status: 'RELEASED' }, order: null }], inactive: ['Disabled', { active: false }], all: ['Everyone', {}],
 };
+
+/** How far someone is with writing to the teammates they choose. */
+function Written({ count }: { count?: { wrote: unknown[]; need: number; toWrite: number } }) {
+  if (!count?.need) return <span className="text-muted">Nobody to write to</span>;
+  return count.toWrite ? <Pill tone={count.wrote.length ? 'accent' : 'neutral'}>{count.wrote.length} of {count.need} written</Pill> : count.wrote.length ? <Pill tone="ok">{count.wrote.length} written</Pill> : <span className="text-muted">Not needed</span>;
+}
 
 export default async function Employees({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   await requireAdmin();
@@ -40,6 +47,8 @@ export default async function Employees({ searchParams }: { searchParams: Promis
     }),
     db.department.findMany({ orderBy: { name: 'asc' } }), db.team.findMany({ where: { archived: false }, orderBy: { name: 'asc' }, include: { department: true } }),
   ]);
+  // Null while feedback is given in chains.
+  const counts = await noteCounts(people.flatMap((e) => (e.active && e.teamId ? [e.teamId] : [])));
   const teamOptions = teams.map((t) => ({ name: t.name, department: t.department.name }));
   const departmentNames = departments.map((d) => d.name);
   const link = (p: number) => `/admin/employees?${new URLSearchParams({ q, department, team, show, page: String(p) })}`;
@@ -75,7 +84,7 @@ export default async function Employees({ searchParams }: { searchParams: Promis
                       <td>{e.department?.name ?? <span className="text-muted">None</span>}</td>
                       <td>{e.team?.name ?? <span className="text-muted">None</span>}</td>
                       <td>{!e.active ? <Pill>Disabled</Pill> : e.registeredAt ? <Pill tone="ok">Registered</Pill> : <Pill tone="warn">Not registered</Pill>}</td>
-                      <td>{!turn ? <span className="text-muted">No chain</span> : late ? <Pill tone="bad">Overdue</Pill> : turn.status === 'OPEN' ? <Pill tone="accent">Writing now</Pill> : turn.status === 'SUBMITTED' ? <Pill tone="ok">Submitted</Pill> : <Pill>Waiting</Pill>}</td>
+                      <td>{counts && turn?.status !== 'OPEN' && turn?.status !== 'PENDING' ? <Written count={counts.get(e.id)} /> : !turn ? <span className="text-muted">No chain</span> : late ? <Pill tone="bad">Overdue</Pill> : turn.status === 'OPEN' ? <Pill tone="accent">Writing now</Pill> : turn.status === 'SUBMITTED' ? <Pill tone="ok">Submitted</Pill> : <Pill>Waiting</Pill>}</td>
                       <td>{e.order ? <Pill tone={e.order.needsRevisedExport ? 'warn' : 'ok'}>{STATUS_LABEL[e.order.status]}</Pill> : e.designSet?.status === 'RELEASED' ? <Pill tone="warn">Not chosen</Pill> : e.designSet ? <Pill tone="accent">In review</Pill> : <span className="text-muted">Not yet</span>}</td>
                       <td className="text-right"><EmployeeEditor departments={departmentNames} teams={teamOptions} employee={{ id: e.id, employeeCode: e.employeeCode ?? '', fullName: e.fullName, email: e.email, departmentName: e.department?.name ?? '', teamName: e.team?.name ?? '', active: e.active }} /></td>
                     </tr>

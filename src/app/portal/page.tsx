@@ -2,15 +2,36 @@ import { ArrowDown, ArrowRight, Check } from 'lucide-react';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { Countdown } from '@/components/portal/countdown';
+import { OpenLetters, SealedLetters } from '@/components/portal/letters';
 import { Orbit } from '@/components/portal/orbit';
 import { ShirtSlot } from '@/components/shirt/stage-host';
 import { formatWhen } from '@/lib/dates';
 import { shirtChoices, STATUS_LABEL } from '@/server/orders';
+import { people, type NoteState } from '@/server/notes';
 import { portalState, shirtArt, type PortalState } from '@/server/portal';
 import { requireEmployee } from '@/server/session';
 
 type Hero = { title: string; lead: string; body: ReactNode; action?: ReactNode; words: string };
 const Go = ({ href, children }: { href: string; children: ReactNode }) => <Link className="btn btn-primary btn-hero" href={href}>{children}<ArrowRight className="size-5" aria-hidden /></Link>;
+
+/** Where everybody chooses whom to write to: what this person still has to do, or is waiting for. */
+function noteHero(n: NoteState, first: string): Hero {
+  const about = n.readable ? 'You can read what was written about you below.' : n.heard ? `${n.heard} of ${n.need} ${n.need === 1 ? 'has' : 'have'} arrived about you.` : 'Nothing has arrived about you yet.';
+  if (n.size < 2) return { title: 'You’re in', lead: `${n.team} is your team.`, words: `Welcome ${first}`, body: 'You’re the first one here. You can write as soon as a teammate joins, and we’ll email you then.' };
+  if (n.ready) return { title: 'All in', lead: 'Your T-shirt is being made.', words: 'Good words are on their way', body: 'We’re turning what your teammates wrote into three designs. You’ll get an email when they’re ready.' };
+  if (n.closed && n.toWrite) return { title: 'You’re in', lead: `You’ll write to ${people(n.toWrite)}.`, words: `Welcome ${first}`, body: n.closed };
+  if (n.toWrite) {
+    return {
+      title: n.wrote ? 'Keep going' : 'Your turn', lead: n.wrote ? `${n.toWrite} more to write to.` : `Write to ${people(n.toWrite)}.`, words: 'Say something good',
+      body: `${n.wrote ? `${n.wrote} of ${n.need} written.` : `You choose who in ${n.team}.`} ${about}`, action: <Go href="/portal/feedback">Write feedback</Go>,
+    };
+  }
+  const left = n.need - n.heard;
+  return {
+    title: 'Thank you', lead: n.over ? 'Nobody has written about you yet.' : `Waiting for ${left === 1 ? 'one more teammate' : `${left} more teammates`} to write about you.`, words: `${n.heard} of ${n.need} have written`,
+    body: 'You’ve done your part. We’ll email you as soon as you can read it.', action: n.mates.length && !n.closed ? <Link className="btn btn-quiet btn-hero" href="/portal/feedback">Write to someone else</Link> : undefined,
+  };
+}
 
 function hero(s: PortalState, first: string): Hero {
   const tz = s.event.timezone;
@@ -44,9 +65,10 @@ function hero(s: PortalState, first: string): Hero {
       body: open ? `${open.author.fullName} is writing now. ${mine ? 'We’ll email you when the circle is complete.' : 'We’ll email you when your turn opens.'}` : 'The next turn opens shortly.',
     };
   }
+  if (s.notes) return noteHero(s.notes, first);
   if (s.employee.teamRequests.length) return { title: 'You’re in', lead: 'Your team is being confirmed.', words: `Welcome ${first}`, body: `The event team is reviewing your request to join “${s.employee.teamRequests[0].requestedName}”.` };
   if (s.gathering) return { title: 'You’re in', lead: s.gathering.lead, words: s.gathering.words ?? `Welcome ${first}`, body: s.gathering.body };
-  return { title: 'You’re in', lead: 'You’re registered.', words: `Welcome ${first}`, body: 'Your feedback chain hasn’t started yet. We’ll email you when it’s your turn.' };
+  return { title: 'You’re in', lead: 'You’re registered.', words: `Welcome ${first}`, body: s.open ? 'The event team adds you to a team soon. Then you can write to your teammates.' : 'Your feedback chain hasn’t started yet. We’ll email you when it’s your turn.' };
 }
 
 /** Until they choose, show designs on a light shirt, which stands out best here. */
@@ -67,8 +89,13 @@ export default async function PortalHome() {
   const complete = s.turn?.chain.status === 'COMPLETE';
   const steps = [
     { label: 'Registered', done: true, at: when(s.employee.registeredAt) },
-    { label: 'Feedback given', done: s.turn?.status === 'SUBMITTED', at: when(s.turn?.submittedAt) },
-    { label: 'Circle complete', done: complete, at: when(complete ? s.turn?.chain.completedAt : null) },
+    ...(s.notes && s.notes.size > 1 ? [
+      { label: s.notes.toWrite ? `${s.notes.wrote} of ${s.notes.need} written` : 'Feedback given', done: !s.notes.toWrite, at: when(s.notes.wroteAt) },
+      { label: s.notes.readable || s.designs ? 'Feedback received' : `${s.notes.heard} of ${s.notes.need} received`, done: s.notes.readable || !!s.designs, at: when(s.notes.heardAt) },
+    ] : [
+      { label: 'Feedback given', done: s.turn?.status === 'SUBMITTED', at: when(s.turn?.submittedAt) },
+      s.open && !s.turn ? { label: 'Feedback received', done: false, at: null } : { label: 'Circle complete', done: complete, at: when(complete ? s.turn?.chain.completedAt : null) },
+    ]),
     { label: 'Designs ready', done: !!s.designs, at: when(s.designs && s.employee.designSet?.releasedAt) },
     { label: 'T-shirt chosen', done: !!s.order, at: when(s.current?.submittedAt) },
     { label: 'In your hands', done: s.order?.status === 'HANDED_OVER', at: null },
@@ -118,6 +145,19 @@ export default async function PortalHome() {
         </section>
       )}
 
+      {s.notes && s.notes.size > 1 && (
+        <section id="about-you" className="mt-24 scroll-mt-24 md:mt-40" aria-labelledby="about-title">
+          <h2 id="about-title" className="poster !text-[clamp(2.9rem,1.6rem+4.4vw,5.25rem)] !font-normal">{s.notes.about ? 'What they wrote' : 'Written about you'}</h2>
+          <p className="mt-3 max-w-xl text-[1.075rem] text-muted">
+            {s.notes.about ? `${people(s.notes.about.length)} wrote about you. These words are yours to keep.`
+              : `${s.notes.heard} of ${s.notes.need} ${s.notes.heard === 1 && s.notes.need === 1 ? 'has' : 'have'} arrived. ${s.notes.need === 1 ? 'You can read it as soon as it’s here.' : `Once ${s.notes.need} teammates have written, you see who they are and what they wrote.`}`}
+          </p>
+          <div className="mt-9">
+            {s.notes.about ? <OpenLetters label="Feedback about you" letters={s.notes.about.map((l) => ({ id: l.id, name: l.name, text: l.text, when: formatWhen(l.at, tz, false) }))} /> : <SealedLetters arrived={s.notes.heard} need={s.notes.need} />}
+          </div>
+        </section>
+      )}
+
       {s.gathering && s.gathering.people.length > 1 && (
         <section className="mt-24 grid items-center gap-x-12 gap-y-10 md:mt-40 lg:grid-cols-[1.25fr_1fr]" aria-labelledby="team-title">
           <div className="lg:order-last">
@@ -154,9 +194,9 @@ export default async function PortalHome() {
         <div className="lift">
           <h2 id="back-title" className="poster !text-[clamp(3.3rem,1.8rem+5.6vw,7rem)] !font-normal">{s.order ? 'Worn well' : s.designs ? 'Turn it round' : 'Good words go here'}</h2>
           <p className="mt-4 max-w-md text-[1.075rem] text-muted">
-            {s.order ? 'A teammate’s words, on your back. Play the full reveal as often as you like.' : s.designs ? 'This is design 1. There are two more to compare before you decide.' : 'What a teammate writes about you is printed across the back. You’ll choose from three designs, then your size and colour.'}
+            {s.order ? `${s.notes ? 'Your teammates’ words' : 'A teammate’s words'}, on your back. Play the full reveal as often as you like.` : s.designs ? 'This is design 1. There are two more to compare before you decide.' : s.open ? 'What your teammates write about you becomes a symbol and a line across the back. You’ll choose from three designs, then your size and colour.' : 'What a teammate writes about you is printed across the back. You’ll choose from three designs, then your size and colour.'}
           </p>
-          {s.order ? <div className="mt-7"><Go href="/portal/reveal">Play my reveal</Go></div> : s.designs && s.window.open ? <div className="mt-7"><Go href="/portal/designs">Compare all three</Go></div> : s.turn?.status === 'OPEN' ? <div className="mt-7"><Go href="/portal/feedback">Write feedback</Go></div> : null}
+          {s.order ? <div className="mt-7"><Go href="/portal/reveal">Play my reveal</Go></div> : s.designs && s.window.open ? <div className="mt-7"><Go href="/portal/designs">Compare all three</Go></div> : s.turn?.status === 'OPEN' ? <div className="mt-7"><Go href="/portal/feedback">Write feedback</Go></div> : s.notes?.toWrite && !s.notes.closed ? <div className="mt-7"><Go href="/portal/feedback">Write feedback</Go></div> : null}
         </div>
       </section>
     </>

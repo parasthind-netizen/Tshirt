@@ -202,10 +202,11 @@ model ChainTurn {
   @@index([status, deadlineAt])
 }
 
+// Written either for a turn of a chain, or freely to a teammate (turnId is null).
 model Feedback {
   id          String      @id @default(cuid())
-  turn        ChainTurn   @relation(fields: [turnId], references: [id])
-  turnId      String
+  turn        ChainTurn?  @relation(fields: [turnId], references: [id], onDelete: Restrict)
+  turnId      String?
   revision    Int         @default(1)
   current     Boolean     @default(true)
   author      Employee    @relation("feedbackAuthor", fields: [authorId], references: [id])
@@ -217,6 +218,8 @@ model Feedback {
   designSets  DesignSet[]
 
   @@unique([turnId, revision])
+  @@index([recipientId])
+  @@index([authorId])
 }
 
 // ───────────── Designs ─────────────
@@ -231,10 +234,12 @@ model DesignSet {
   id                String          @id @default(cuid())
   employee          Employee        @relation(fields: [employeeId], references: [id])
   employeeId        String          @unique
-  chain             Chain           @relation(fields: [chainId], references: [id])
-  chainId           String
-  feedback          Feedback        @relation(fields: [feedbackId], references: [id])
-  feedbackId        String
+  // Both empty when the designs come from what several teammates wrote freely. Then `words` holds what was made of it.
+  chain             Chain?          @relation(fields: [chainId], references: [id], onDelete: Restrict)
+  chainId           String?
+  feedback          Feedback?       @relation(fields: [feedbackId], references: [id], onDelete: Restrict)
+  feedbackId        String?
+  words             Json? // { by: claude | rules, ideas: [{ symbol, title, line, detail }] }. Null asks the worker for new ones.
   status            DesignSetStatus @default(DRAFT)
   feedbackChanged   Boolean         @default(false)
   selectionReopened Boolean         @default(false)

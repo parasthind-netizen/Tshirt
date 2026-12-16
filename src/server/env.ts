@@ -38,6 +38,10 @@ export const env = {
   get clientIpHeader() {
     return (process.env.CLIENT_IP_HEADER || 'x-real-ip').toLowerCase();
   },
+  /** Tests point this at a stand-in. Everywhere else it is Anthropic's own address. */
+  get aiUrl() {
+    return process.env.AI_BASE_URL || 'https://api.anthropic.com';
+  },
   get mailCatcherUrl() {
     return process.env.MAIL_CATCHER_URL || '';
   },

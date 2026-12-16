@@ -15,12 +15,14 @@ import * as designs from '@/server/designs';
 import * as email from '@/server/email';
 import { AppError } from '@/server/errors';
 import { requestExport } from '@/server/exports';
+import { notesAbout } from '@/server/notes';
 import * as orders from '@/server/orders';
 import * as people from '@/server/people';
 import * as roster from '@/server/roster';
 import { asAdmin, str, strs } from '@/server/session';
 import { getSetting, updateSetting } from '@/server/settings';
 import { decideTeamRequest, saveTeam } from '@/server/teams';
+import { checkKey, trySample } from '@/server/words';
 import { setLogo, setMusicTrack, uploadImage, type LogoSlot } from '@/server/uploads';
 
 const fileFrom = (form: FormData) => {
@@ -115,6 +117,34 @@ export async function openFeedback(turnId: string) {
     await log(db, actor, { action: 'feedback.viewed', summary: `Opened raw feedback for ${entries[0].recipient.fullName}`, employeeId: entries[0].authorId, entity: ['Feedback', entries[0].id] });
     return entries.map((e) => ({ revision: e.revision, current: e.current, at: e.submittedAt.toISOString(), author: e.author.fullName, recipient: e.recipient.fullName, answers: e.answers as chains.Answer[] }));
   });
+}
+export async function openNotes(employeeId: string) {
+  return asAdmin(async (actor, user) => {
+    if (!user.canReviewFeedback) throw new AppError('You do not have permission to read raw feedback.');
+    const person = await db.employee.findUniqueOrThrow({ where: { id: str(employeeId) } });
+    const notes = await notesAbout(person.id, person.enrolledAt);
+    if (!notes.length) throw new AppError('Nobody has written about this person yet.');
+    await log(db, actor, { action: 'feedback.viewed', summary: `Opened raw feedback about ${person.fullName}`, employeeId: person.id, entity: ['Employee', person.id] });
+    return { about: person.fullName, entries: notes.map((n) => ({ id: n.id, author: n.author.fullName, at: n.submittedAt.toISOString(), text: (n.answers as chains.Answer[]).map((a) => a.value).join('\n\n') })) };
+  });
+}
+export async function saveMethod(input: Settings['method']) {
+  return asAdmin(async (actor) => void (await updateSetting(actor, 'method', { kind: input.kind, minimum: input.minimum, finishBy: input.finishBy ? str(input.finishBy) : null, remindHours: input.remindHours, prompt: input.prompt })));
+}
+
+// Claude
+export async function saveAi(input: { key?: string; enabled?: boolean; clearKey?: boolean }) {
+  return asAdmin(async (actor) => {
+    const key = input.key ? cleanCredential(str(input.key)) : '';
+    if (key) await checkKey(key);
+    await updateSetting(actor, 'ai', { ...(input.enabled === undefined ? {} : { enabled: input.enabled === true }), ...(key ? { keyEnc: encryptSecret(key, 'ai-key') } : input.clearKey === true ? { keyEnc: null } : {}) });
+  });
+}
+export async function tryAi() {
+  return asAdmin(() => trySample());
+}
+export async function askClaudeAgain() {
+  return asAdmin((actor) => designs.askClaudeAgain(actor));
 }
 
 // Designs

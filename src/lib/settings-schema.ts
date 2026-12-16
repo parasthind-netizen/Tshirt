@@ -22,14 +22,17 @@ export type Question = z.infer<typeof questionSchema>;
 
 export const TEXT_COLOUR = '#eaf4ff';
 
+/** The welcome text until an admin writes their own. With the other method, people write to several teammates. */
+const WELCOME = 'Tell one teammate what they do brilliantly. Someone is doing the same for you, and their words become your T-shirt.';
+const WELCOME_OPEN = 'Tell your teammates what they do brilliantly. They are doing the same for you, and their words become your T-shirt.';
+export const welcomeText = (text: string, method: 'chain' | 'open') => (method === 'open' && text === WELCOME ? WELCOME_OPEN : text);
+
 export const settingsSchemas = {
   event: z.object({
     companyName: z.string().trim().min(2, 'Enter the company name').max(80).default('Techsara Consulting Pvt Ltd'),
     title: z.string().trim().min(2).max(80).default('Techsara Feedback Chain & T-Shirt Reveal'),
     welcomeHeading: z.string().trim().min(2).max(100).default('Good words, worn well'),
-    welcomeBody: z.string().trim().max(600).default(
-      'Tell one teammate what they do brilliantly. Someone is doing the same for you, and their words become your T-shirt.',
-    ),
+    welcomeBody: z.string().trim().max(600).default(WELCOME),
     // Said by the doll on the welcome screen. A blank line starts a smaller second paragraph.
     greeting: z.string().trim().max(300).default('Hey! Welcome {{first_name}} to {{company_name}} {{event_title}} Event.\n\nClick on the “Enter event” button to participate.'),
     greetingAloud: z.boolean().default(true),
@@ -96,6 +99,21 @@ export const settingsSchemas = {
   }),
   /** Whether a team's chain starts by itself once everyone has registered, and from when it no longer waits for the rest. */
   chains: z.object({ auto: z.boolean().default(true), startBy: iso.default(null) }),
+  /**
+   * How teammates give feedback. chain: one after another, round a circle. open: everybody chooses whom to write to, and
+   * a T-shirt is made once someone has written to `minimum` teammates and heard from as many.
+   */
+  method: z.object({
+    kind: z.enum(['chain', 'open']).default('chain'),
+    minimum: z.number().int().min(1, 'Ask for at least one').max(10, 'Ask for at most ten').default(3),
+    // From then on nobody waits any longer: whoever has heard from at least one teammate gets a T-shirt.
+    finishBy: iso.default(null),
+    // Hours between reminders to people who still have to write. 0 sends none.
+    remindHours: z.number().int().min(0).max(168).default(24),
+    prompt: z.string().trim().min(5, 'Write a fuller question').max(160).default('What do you value most about working with {{first_name}}?'),
+  }),
+  /** Claude turns what teammates wrote into the words and symbols on the T-shirt. Without a key, built-in rules do. */
+  ai: z.object({ enabled: z.boolean().default(true), keyEnc: z.string().nullable().default(null) }),
   /** Whether finished designs go straight to employees, or wait for an admin. */
   release: z.object({ auto: z.boolean().default(true) }),
   shirtChoice: z

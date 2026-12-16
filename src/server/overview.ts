@@ -1,5 +1,6 @@
 import { db } from './db';
 import { readyOrders } from './exports';
+import { allTeams, noteRules } from './notes';
 
 export async function overview() {
   const now = new Date();
@@ -17,5 +18,10 @@ export async function overview() {
     db.emailMessage.count({ where: { status: 'FAILED', createdAt: { gt: new Date(now.getTime() - 7 * 86_400_000) } } }),
     db.shirtOrder.count(),
   ]);
-  return { rostered, registered, requests, pendingTurns, overdue, review, approved, waiting, ready: ready.length, revised, failedEmail, orders };
+  const rules = await noteRules(now);
+  const people = rules.open ? (await allTeams(rules)).flatMap((t) => t.counts) : [];
+  return {
+    open: rules.open, notesToCome: people.reduce((sum, c) => sum + c.toHear, 0), writing: people.filter((c) => c.toWrite > 0).length,
+    rostered, registered, requests, pendingTurns, overdue, review, approved, waiting, ready: ready.length, revised, failedEmail, orders,
+  };
 }

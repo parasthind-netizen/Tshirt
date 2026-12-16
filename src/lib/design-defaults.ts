@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { DEFAULT_COLOURS, designSpecSchema, type DesignSpec } from './design-spec';
+import type { SymbolName } from './symbols';
 
 /** Where a line of shirt text comes from: an answer from the feedback form, or wording set by an admin. */
 export const TEXT_SOURCES = { headline: 'Main line from feedback', strength: 'Strength from feedback', example: 'Example from feedback', fixed: 'Same text for everyone', none: 'Leave empty' } as const;
@@ -10,6 +11,8 @@ export const designTemplateSchema = z
   .object({
     layout: designSpecSchema.shape.layout,
     font: designSpecSchema.shape.font,
+    // Whether the symbol that goes with someone's words is printed. Words from a feedback chain have none.
+    symbol: z.boolean().default(true),
     headlineFrom: source.exclude(['none']),
     headlineText: z.string().trim().max(160),
     supportFrom: source,
@@ -49,7 +52,7 @@ export const frontSpec = (f: FrontTemplate): Pick<DesignSpec, 'logo' | 'frontTex
 });
 
 const base = {
-  font: 'display', headlineText: '', supportText: '', footer: '{{first_name}} · {{team_name}}', colours: DEFAULT_COLOURS, placement: { xIn: 0, yIn: 0, scale: 1 }, backArtwork: null,
+  font: 'display', symbol: true, headlineText: '', supportText: '', footer: '{{first_name}} · {{team_name}}', colours: DEFAULT_COLOURS, placement: { xIn: 0, yIn: 0, scale: 1 }, backArtwork: null,
 } as const;
 export const ORIGINAL_TEMPLATES: Record<'design1' | 'design2' | 'design3', DesignTemplate> = {
   design1: { ...base, layout: 'quote', headlineFrom: 'headline', supportFrom: 'example' },
@@ -70,7 +73,7 @@ export function excerpt(text: string, max: number) {
 const ROOM = { quote: [90, 110], stack: [60, 70], badge: [80, 40], artwork: [90, 110] } as const;
 
 /** Turn an admin's default design into one person's design, using only the feedback that person received. */
-export function specFromTemplate(t: DesignTemplate, answers: { role: string; value: string }[], person: { firstName: string; team: string }, front: FrontTemplate): DesignSpec {
+export function specFromTemplate(t: DesignTemplate, answers: { role: string; value: string }[], person: { firstName: string; team: string }, front: FrontTemplate, symbol: SymbolName | null = null): DesignSpec {
   const usable = answers.filter((a) => a.role !== 'none' && a.value);
   const by = (role: string) => usable.find((a) => a.role === role)?.value;
   const headline = by('headline') ?? by('strength') ?? usable[0]?.value ?? '';
@@ -82,7 +85,7 @@ export function specFromTemplate(t: DesignTemplate, answers: { role: string; val
   const support = pick(t.supportFrom, t.supportText, supportRoom);
   const footer = t.footer.replace(/\{\{\s*first_name\s*\}\}/g, person.firstName).replace(/\{\{\s*team_name\s*\}\}/g, person.team);
   return {
-    layout: t.layout, font: t.font, colours: t.colours, placement: t.placement, backArtwork: t.backArtwork, ...frontSpec(front),
+    layout: t.layout, font: t.font, symbol: t.symbol ? symbol : null, colours: t.colours, placement: t.placement, backArtwork: t.backArtwork, ...frontSpec(front),
     // A question set without every role can yield the same words twice; print them once.
     text: { headline: main, support: support === main ? '' : support, footer: [...footer].slice(0, 60).join('') },
   };

@@ -3,6 +3,7 @@ import { ShirtSlot } from '@/components/shirt/stage-host';
 import { Notice } from '@/components/ui/bits';
 import { formatWhen } from '@/lib/dates';
 import { shirtChoices } from '@/server/orders';
+import { people } from '@/server/notes';
 import { frozenSizes, portalState } from '@/server/portal';
 import { requireEmployee } from '@/server/session';
 import { Picker } from './picker';
@@ -19,7 +20,7 @@ export default async function DesignsPage() {
         <ShirtSlot view="back" words="On the cutting table" className="h-[42svh] min-h-64 md:order-last md:h-[min(72svh,44rem)]" />
         <div>
           <h1 className={TITLE}>Your designs aren’t ready yet</h1>
-          <p className="mt-4 max-w-md text-[1.075rem] text-muted">They’re made from the feedback a teammate writes about you, once your team completes its circle.</p>
+          <p className="mt-4 max-w-md text-[1.075rem] text-muted">{!s.open ? 'They’re made from the feedback a teammate writes about you, once your team completes its circle.' : s.notes?.ready ? 'Your teammates’ words are being turned into three designs right now.' : `They’re made from what your teammates write about you${s.notes?.need ? `, once you have written to ${people(s.notes.need)} and heard from ${s.notes.need}` : ''}.`}</p>
         </div>
       </section>
     );

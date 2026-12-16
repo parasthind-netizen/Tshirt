@@ -10,9 +10,9 @@ export const metadata: Metadata = { title: 'T-shirt Defaults' };
 
 export default async function ShirtDefaultsPage() {
   await requireAdmin();
-  const [designs, choice, sizes, colours, types, orders, waiting, branding] = await Promise.all([
+  const [designs, choice, sizes, colours, types, orders, waiting, branding, method] = await Promise.all([
     getSetting('designDefaults'), getSetting('shirtChoice'), db.shirtSize.findMany({ orderBy: { sort: 'asc' } }), db.shirtColour.findMany({ orderBy: { sort: 'asc' } }), db.shirtType.findMany({ orderBy: { sort: 'asc' } }),
-    db.shirtOrder.count(), db.designSet.count({ where: { employee: { order: null } } }), getSetting('branding'),
+    db.shirtOrder.count(), db.designSet.count({ where: { employee: { order: null } } }), getSetting('branding'), getSetting('method'),
   ]);
   const on = <T extends { active: boolean }>(list: T[]) => list.filter((x) => x.active);
   const files = new Map((await db.asset.findMany({ where: { id: { in: [branding.printLogoOnDarkId, branding.printLogoOnLightId].filter((x): x is string => !!x) } } })).map((a) => [a.id, { id: a.id, name: a.filename ?? 'File', width: a.width, height: a.height }]));
@@ -25,7 +25,7 @@ export default async function ShirtDefaultsPage() {
     <>
       <PageHead title="T-shirt Defaults">Set the starting designs, the shirts on offer, and how much each employee can change.</PageHead>
       <div className="space-y-6">
-        <DesignDefaults saved={designs} waiting={waiting} ordered={orders} logos={logos} colours={on(colours).map(({ id, name, hex, tone }) => ({ id, name, hex, tone }))} />
+        <DesignDefaults symbols={method.kind === 'open'} saved={designs} waiting={waiting} ordered={orders} logos={logos} colours={on(colours).map(({ id, name, hex, tone }) => ({ id, name, hex, tone }))} />
         <ChoiceForm saved={choice} orders={orders} colours={on(colours).map(({ id, name }) => ({ id, name }))} types={on(types).map(({ id, name }) => ({ id, name }))} />
         {/* Remounts once new rows have ids, so saving twice never recreates them. */}
         <ShirtOptionsForm

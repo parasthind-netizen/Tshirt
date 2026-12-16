@@ -2,6 +2,7 @@ import { SYSTEM, type Actor, log } from './activity';
 import { publishIn, shuffle } from './chains';
 import { db, isUniqueViolation, type Prisma } from './db';
 import { getSetting } from './settings';
+import { eventPhase } from '@/lib/dates';
 
 /** Chains that start by themselves, so that nobody has to set one up for each team. */
 export const startView = {
@@ -45,15 +46,14 @@ export const nameList = (names: string[]) => list.format(names.length > 4 ? [...
 
 /** The dates of the event, if they are set, also hold for chains. */
 export async function startRules(now = new Date()) {
-  const [{ auto, startBy }, { startsAt, endsAt }] = await Promise.all([getSetting('chains'), getSetting('event')]);
-  const when = startsAt && new Date(startsAt) > now ? 'before' : endsAt && new Date(endsAt) <= now ? 'after' : 'during';
-  return { auto, startBy, startsAt, when } as const;
+  const [{ auto, startBy }, event, { kind }] = await Promise.all([getSetting('chains'), getSetting('event'), getSetting('method')]);
+  return { auto, startBy, startsAt: event.startsAt, when: eventPhase(event, now), chains: kind === 'chain' } as const;
 }
 
 /** Worker duty: start the chain of every team that is ready. */
 export async function startChains(now = new Date()) {
-  const { auto, startBy, when } = await startRules(now);
-  if (!auto || when !== 'during') return 0;
+  const { auto, startBy, when, chains } = await startRules(now);
+  if (!auto || !chains || when !== 'during') return 0;
   let started = 0;
   for (const team of await db.team.findMany({ where: { archived: false, chainsHeld: false, employees: { some: { active: true, registeredAt: { not: null } } } }, select: startView })) {
     if (planStart(team, startBy, now).state !== 'ready') continue;

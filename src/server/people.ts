@@ -42,9 +42,11 @@ export async function resetImpact(rawIds: string[], mode: ResetMode) {
     notes.push(`The running ${chain.team.name} chain is cancelled for the whole team.${wrote.length ? ` ${some(wrote.map((t) => t.author.fullName))} will have to write again.` : ''}`);
   }
   const teams = [...new Set(people.flatMap((p) => (p.team ? [p.team.name] : [])))];
-  const { auto } = await getSetting('chains');
-  if (teams.length && auto && (mode === 'reenroll' || chains.some((c) => c.status === 'ACTIVE'))) notes.push(`A new feedback chain starts by itself once everyone in ${some(teams)} has registered.`);
-  else if (teams.length && mode === 'reenroll') notes.push(`Afterwards, set up a new feedback chain for ${some(teams)} under Feedback Chains.`);
+  const [{ auto }, { kind }] = await Promise.all([getSetting('chains'), getSetting('method')]);
+  if (kind === 'open' && mode === 'reenroll' && teams.length) notes.push('What was written about them so far no longer counts for their T-shirt. They write to their teammates again, and teammates can write to them again.');
+  const chained = kind === 'chain' && teams.length > 0;
+  if (chained && auto && (mode === 'reenroll' || chains.some((c) => c.status === 'ACTIVE'))) notes.push(`A new feedback chain starts by itself once everyone in ${some(teams)} has registered.`);
+  else if (chained && mode === 'reenroll') notes.push(`Afterwards, set up a new feedback chain for ${some(teams)} under Feedback Chains.`);
   if (chains.some((c) => c.status === 'COMPLETE' && c.turns.some((t) => !ids.includes(t.authorId)))) notes.push('Teammates who are not selected keep their own designs and orders.');
   return notes;
 }
@@ -87,6 +89,11 @@ export async function resetPeople(actor: Actor, rawIds: string[], mode: ResetMod
     // Starting over includes the chain, also where an admin had cancelled it.
     if (mode === 'reenroll') await tx.team.updateMany({ where: { id: { in: people.flatMap((p) => p.teamId ?? []) } }, data: { chainsHeld: false } });
 
+    if (mode === 'delete') {
+      // What was written about them goes with them. What they wrote stays only where a teammate still counts on it.
+      await tx.feedback.deleteMany({ where: { turnId: null, recipientId: { in: ids } } });
+      await tx.$executeRaw`DELETE FROM "Feedback" f USING "Employee" r WHERE r.id = f."recipientId" AND f."turnId" IS NULL AND f."authorId" IN (${Prisma.join(ids)}) AND (NOT f.current OR f."submittedAt" < r."enrolledAt")`;
+    }
     for (const chain of chains) {
       if (chain.status === 'DRAFT' || chain.status === 'SCHEDULED') {
         if (mode !== 'delete') continue;
@@ -114,9 +121,13 @@ export async function resetPeople(actor: Actor, rawIds: string[], mode: ResetMod
       } else await tx.employee.delete({ where: { id: p.id } });
       await log(tx, actor, { action: 'employee.deleted', summary: `Deleted ${p.fullName} from the roster`, entity: ['Employee', p.id] });
     }
+    // Shells whose last tie has just gone.
+    if (mode === 'delete') await tx.employee.deleteMany({ where: { deletedAt: { not: null }, ...untied } });
     return people.length;
   }, { timeout: 60_000 });
 }
+
+const untied = { turnsGiven: { none: {} }, turnsReceived: { none: {} }, feedbackGiven: { none: {} }, feedbackReceived: { none: {} } };
 
 /** A finished or cancelled chain that nobody uses any more is only test data. Remove it with its feedback. */
 async function dropIfAbandoned(tx: Tx, chainId: string) {
@@ -128,7 +139,7 @@ async function dropIfAbandoned(tx: Tx, chainId: string) {
   await tx.feedback.deleteMany({ where: { turn: { chainId } } });
   await tx.chain.delete({ where: { id: chainId } });
   // Shells kept only for this chain can go too.
-  await tx.employee.deleteMany({ where: { id: { in: people }, deletedAt: { not: null }, turnsGiven: { none: {} }, turnsReceived: { none: {} }, feedbackGiven: { none: {} }, feedbackReceived: { none: {} } } });
+  await tx.employee.deleteMany({ where: { id: { in: people }, deletedAt: { not: null }, ...untied } });
 }
 
 /** Block or restore sign-in. Nothing else about the person changes. */

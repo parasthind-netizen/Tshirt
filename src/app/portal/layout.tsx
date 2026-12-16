@@ -9,6 +9,7 @@ import { SmoothScroll } from '@/components/portal/smooth-scroll';
 import { Welcome } from '@/components/portal/welcome';
 import { Backdrop } from '@/components/shirt/stage-host';
 import { SignOut } from '@/components/sign-out';
+import { welcomeText } from '@/lib/settings-schema';
 import { requireEmployee } from '@/server/session';
 import { getSetting } from '@/server/settings';
 import { siteShirt } from '@/server/site-shirt';
@@ -16,7 +17,7 @@ import { greetingFor } from '@/server/voice';
 
 export default async function PortalLayout({ children }: { children: ReactNode }) {
   const user = await requireEmployee();
-  const [event, branding, music, shirt, voice] = await Promise.all([getSetting('event'), getSetting('branding'), getSetting('music'), siteShirt(), greetingFor(user.name)]);
+  const [event, method, branding, music, shirt, voice] = await Promise.all([getSetting('event'), getSetting('method'), getSetting('branding'), getSetting('music'), siteShirt(), greetingFor(user.name)]);
   const config = music.enabled && music.assetId ? { src: `/api/music?v=${music.assetId}`, volume: music.volume, playOn: music.playOn } : null;
   return (
     <MusicProvider config={config}>
@@ -40,7 +41,7 @@ export default async function PortalLayout({ children }: { children: ReactNode }
         <main id="main" className="mx-auto max-w-7xl px-5 pb-16 pt-24 sm:px-8">{children}</main>
         <footer className="mx-auto max-w-7xl px-5 pb-32 sm:px-8 md:pb-10"><p className="flex flex-wrap justify-between gap-x-6 gap-y-1 border-t border-line pt-5 text-[0.925rem] text-muted"><span className="font-semibold text-ink">{event.companyName}</span><span>{event.title}</span></p></footer>
       </div>
-      <Welcome logo={branding.portalLogoId} nameWithLogo={branding.nameWithLogo} company={event.companyName} title={event.title} heading={event.welcomeHeading} body={event.welcomeBody} greeting={event.greeting} voice={voice && `/api/greeting?v=${voice.version}`} name={user.name.split(' ')[0]} />
+      <Welcome logo={branding.portalLogoId} nameWithLogo={branding.nameWithLogo} company={event.companyName} title={event.title} heading={event.welcomeHeading} body={welcomeText(event.welcomeBody, method.kind)} greeting={event.greeting} voice={voice && `/api/greeting?v=${voice.version}`} name={user.name.split(' ')[0]} />
     </MusicProvider>
   );
 }

@@ -16,7 +16,9 @@ export default async function setup() {
   admin.pathname = '/postgres';
   const client = new pg.Client({ connectionString: admin.toString() });
   await client.connect();
-  await client.query('DROP DATABASE IF EXISTS techsara_test WITH (FORCE)');
+  // The main one, and the copies that earlier runs left behind.
+  const { rows } = await client.query<{ datname: string }>("SELECT datname FROM pg_database WHERE datname ~ '^techsara_test(_[0-9_]+)?$'");
+  for (const { datname } of rows) await client.query(`DROP DATABASE ${datname} WITH (FORCE)`);
   await client.query('CREATE DATABASE techsara_test');
   await client.end();
   fs.rmSync('.data/test-storage', { recursive: true, force: true });

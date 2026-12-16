@@ -4,10 +4,12 @@ import Link from 'next/link';
 import { EmployeeEditor } from '@/components/admin/employee-editor';
 import { PeoplePicker, PickAll, PickOne } from '@/components/admin/people-actions';
 import { RosterImport } from '@/components/admin/roster-import';
+import { VoiceStatus } from '@/components/admin/voice-status';
 import { Empty, PageHead, Pill } from '@/components/ui/bits';
 import type { Prisma } from '@/generated/prisma/client';
 import { db } from '@/server/db';
 import { STATUS_LABEL } from '@/server/orders';
+import { voiceState } from '@/server/voice';
 import { requireAdmin } from '@/server/session';
 
 export const metadata: Metadata = { title: 'Employees' };
@@ -29,7 +31,8 @@ export default async function Employees({ searchParams }: { searchParams: Promis
     AND: [SHOW[show][1], department ? { departmentId: department } : {}, team ? { teamId: team } : {},
       q ? { OR: [{ fullName: { contains: q, mode: 'insensitive' } }, { email: { contains: q, mode: 'insensitive' } }, { employeeCode: { contains: q, mode: 'insensitive' } }] } : {}],
   };
-  const [total, people, departments, teams] = await Promise.all([
+  const [voice, total, people, departments, teams] = await Promise.all([
+    voiceState(),
     db.employee.count({ where }),
     db.employee.findMany({
       where, orderBy: { fullName: 'asc' }, skip: (page - 1) * PAGE, take: PAGE,
@@ -46,6 +49,7 @@ export default async function Employees({ searchParams }: { searchParams: Promis
       <PageHead title="Employees" actions={<><a className="btn btn-quiet" href="/api/admin/roster/employees.csv" download><Download className="size-4" aria-hidden />Export CSV</a><EmployeeEditor departments={departmentNames} teams={teamOptions} /><RosterImport /></>}>
         Importing makes people eligible. Each person activates their own account.
       </PageHead>
+      {voice.ready < voice.total && <VoiceStatus voice={voice} player={false} className="mb-5" />}
       <form className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_auto]" role="search">
         <input className="input" type="search" name="q" defaultValue={q} placeholder="Name, email or ID" aria-label="Search employees" />
         <select className="input" name="department" defaultValue={department} aria-label="Department"><option value="">All departments</option>{departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select>

@@ -599,4 +599,22 @@ describe('the doll’s voice', () => {
     expect(await store().exists(named[0].key)).toBe(false);
     await updateSetting(admin, 'event', { greetingAloud: true });
   });
+
+  it('starts with the recordings that came with the image, and says what is missing', async () => {
+    const voice = await import('@/server/voice');
+    const { recordGreetings } = await import('@/server/voice-recorder');
+    const fs = await import('node:fs/promises');
+    const path = await import('node:path');
+    const dir = await fs.mkdtemp(path.join((await import('node:os')).tmpdir(), 'starter-'));
+    await fs.mkdir(path.join(dir, 'starter'));
+    for (const { key } of voice.spokenLines(await getSetting('event'), null)) await fs.writeFile(path.join(dir, 'starter', path.basename(key)), Buffer.alloc(2044));
+    process.env.VOICE_MODEL = path.join(dir, 'kokoro.onnx');
+    expect(await recordGreetings()).toBe(0);
+    const state = await voice.voiceState();
+    expect(state).toMatchObject({ ready: 2, problem: 'The speech model is missing on this server.' });
+    expect(state.total).toBeGreaterThan(2);
+    expect((await voice.greetingFor('Meera Demo'))!.lines).toHaveLength(2);
+    delete process.env.VOICE_MODEL;
+    await fs.rm(dir, { recursive: true });
+  });
 });

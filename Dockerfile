@@ -37,7 +37,7 @@ ADD --checksum=sha256:fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c902
 
 # ── Runtime ──
 FROM base AS runtime
-RUN mkdir -p /data/storage && chown node:node /data/storage
+RUN mkdir -p /data/storage /app/voice && chown node:node /data/storage /app/voice
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
     STORAGE_DRIVER=local \
@@ -56,7 +56,8 @@ COPY --chown=node:node src ./src
 COPY --chown=node:node worker ./worker
 COPY --chown=node:node scripts ./scripts
 # Fails the build, not the live site, if speech does not work on this processor.
-RUN node worker/speak.mjs --check
+RUN node worker/speak.mjs --check \
+ && DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build node node_modules/tsx/dist/cli.mjs scripts/voice-starter.ts
 
 ARG APP_VERSION=dev
 ENV APP_VERSION=${APP_VERSION}

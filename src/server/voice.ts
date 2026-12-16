@@ -50,6 +50,27 @@ export async function greetingFor(name: string) {
   return null;
 }
 
+/** Every line that has to be recorded: the general greeting first, then one per name on the roster, starting with the people added last. */
+export async function neededLines() {
+  const event = await getSetting('event');
+  const needed = new Map<string, Line>();
+  if (!event.greetingAloud) return needed;
+  for (const line of spokenLines(event, null)) needed.set(line.key, line);
+  const people = await db.employee.findMany({ where: { active: true, deletedAt: null }, select: { fullName: true }, orderBy: { createdAt: 'desc' } });
+  for (const { fullName } of people) for (const line of spokenLines(event, fullName)) needed.set(line.key, line);
+  return needed;
+}
+
+/** Where the worker leaves word that recording fails. */
+export const VOICE_PROBLEM = 'voiceProblem';
+
+export async function voiceState() {
+  const needed = [...(await neededLines()).keys()];
+  const [ready, problem] = await Promise.all([db.asset.count({ where: { key: { in: needed } } }), db.setting.findUnique({ where: { key: VOICE_PROBLEM } })]);
+  return { ready, total: needed.length, problem: ready < needed.length && typeof problem?.value === 'string' ? problem.value || null : null };
+}
+export type VoiceState = Awaited<ReturnType<typeof voiceState>>;
+
 /** Joins recordings into one, with a rest between paragraphs. */
 export async function joinLines(lines: Line[]) {
   const clips = await Promise.all(lines.map(async ({ key }) => (await store().get(key)).subarray(HEADER)));

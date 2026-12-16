@@ -3,9 +3,8 @@ import { existsSync, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { db } from './db';
-import { getSetting } from './settings';
 import { sha256, store } from './storage';
-import { spokenLines, type Line } from './voice';
+import { neededLines, VOICE_PROBLEM, type Line } from './voice';
 
 /** The worker's half of the doll's voice. Kept apart from voice.ts, which the website uses. */
 const model = () => path.resolve(process.env.VOICE_MODEL || '.data/voice/kokoro.onnx');
@@ -15,11 +14,22 @@ let child: ChildProcess | null = null;
 let pausedUntil = 0;
 let told = false;
 
+async function keep(key: string, file: string) {
+  const body = await fs.readFile(file).catch(() => null);
+  if (!body) return false;
+  await store().put(key, body, 'audio/wav');
+  await db.asset.createMany({ skipDuplicates: true, data: [{ kind: 'VOICE', key, mime: 'audio/wav', size: body.length, sha256: sha256(body) }] });
+  return true;
+}
+/** Recordings made while the image was built (scripts/voice-starter.ts), so a new site can speak at once. */
+const starter = (key: string) => path.join(path.dirname(model()), 'starter', path.basename(key));
+const report = (value: string) => db.setting.upsert({ where: { key: VOICE_PROBLEM }, create: { key: VOICE_PROBLEM, value }, update: { value } });
+
 async function record(lines: Line[]) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'voice-'));
   try {
     const jobs = lines.map((line, i) => ({ ...line, file: path.join(dir, `${i}.wav`) }));
-    const problem = await new Promise<Error | null>((resolve) => {
+    const problem = await new Promise<Error>((resolve) => {
       // Its own process, so the model's memory is given back afterwards. It gets no secrets, and gives way to the website.
       const { PATH, SystemRoot, TEMP } = process.env;
       child = spawn(process.execPath, [path.resolve('worker/speak.mjs')], { env: { NODE_ENV: 'production', PATH, SystemRoot, TEMP, VOICE_MODEL: model(), ...SMALL }, stdio: ['pipe', 'ignore', 'pipe'], timeout: 15 * 60_000 });
@@ -34,18 +44,14 @@ async function record(lines: Line[]) {
       child.stdin!.on('error', () => {});
       child.stdin!.end(JSON.stringify({ lines: jobs.map(({ text, file }) => ({ text, file })) }));
       child.on('error', resolve);
-      child.on('close', (code, signal) => resolve(code === 0 ? null : new Error(`speak.mjs stopped (${signal ?? code}) ${errors}`)));
+      child.on('close', (code, signal) => resolve(new Error(`speak.mjs stopped (${signal ?? code}) ${errors}`)));
     });
     let kept = 0;
     for (const { key, file } of jobs) {
-      const body = await fs.readFile(file).catch(() => null);
-      if (!body) continue;
-      await store().put(key, body, 'audio/wav');
-      await db.asset.createMany({ skipDuplicates: true, data: [{ kind: 'VOICE', key, mime: 'audio/wav', size: body.length, sha256: sha256(body) }] });
-      kept++;
+      if (await keep(key, file)) kept++;
     }
-    // On a slow machine the rest simply follows in the next round.
-    if (problem && !kept) throw problem;
+    // It always ends abruptly, so what counts is what it left. Anything missing follows in the next round.
+    if (!kept) throw problem;
     return kept;
   } finally {
     child = null;
@@ -56,16 +62,10 @@ async function record(lines: Line[]) {
 /** Records whatever is missing, a few lines at a time, and drops recordings nobody needs any more. */
 export async function recordGreetings(batch = 2) {
   if (Date.now() < pausedUntil) return 0;
-  const event = await getSetting('event');
-  const needed = new Map<string, Line>();
-  if (event.greetingAloud) {
-    for (const line of spokenLines(event, null)) needed.set(line.key, line);
-    // Recorded for the whole roster ahead of time, so the greeting is ready the moment someone registers.
-    const people = await db.employee.findMany({ where: { active: true, deletedAt: null }, select: { fullName: true }, orderBy: { registeredAt: { sort: 'desc', nulls: 'last' } } });
-    for (const { fullName } of people) for (const line of spokenLines(event, fullName)) needed.set(line.key, line);
-  }
+  const needed = await neededLines();
   const have = new Set((await db.asset.findMany({ where: { kind: 'VOICE' }, select: { key: true } })).map((a) => a.key));
-  const missing = [...needed.values()].filter((l) => !have.has(l.key));
+  const missing: Line[] = [];
+  for (const line of needed.values()) if (!have.has(line.key) && !(await keep(line.key, starter(line.key)))) missing.push(line);
   if (!missing.length) {
     const unused = [...have].filter((key) => !needed.has(key));
     for (const key of unused) await store().remove(key);
@@ -74,14 +74,18 @@ export async function recordGreetings(batch = 2) {
   }
   if (!existsSync(model())) {
     if (!told) console.log('[worker] No voice model, so the doll stays silent. Run `npm run voice:model` to download it.');
+    if (!told) await report('The speech model is missing on this server.');
     told = true;
     return 0;
   }
   try {
-    return await record(missing.slice(0, batch));
+    const done = await record(missing.slice(0, batch));
+    await report('');
+    return done;
   } catch (error) {
     // Something is wrong with the engine or the machine is too busy. Trying again at once would not help.
     pausedUntil = Date.now() + 10 * 60_000;
+    await report(error instanceof Error ? error.message.slice(0, 200) : 'Unknown problem');
     throw error;
   }
 }

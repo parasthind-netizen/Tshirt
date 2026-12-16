@@ -3,6 +3,7 @@
 //   stdin: { "lines": [{ "text": "Hey! Welcome {nˈɪʃtɑː}, to the event!", "file": "/tmp/x/0.wav" }] }
 // Text in braces is already phonetic. `--check` records one line, reports its length and keeps nothing.
 import { readFile, rename, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import * as ort from 'onnxruntime-node';
 import { phonemize } from 'phonemizer';
@@ -115,7 +116,7 @@ function wav(pcm) {
 const voiceFile = await readFile(path.join(HERE, '..', 'assets', 'voice', 'af_heart.bin'));
 const styles = new Float32Array(new Uint8Array(voiceFile).buffer);
 // Without its memory pools the engine needs about half the memory, which matters on a small server.
-const session = await ort.InferenceSession.create(MODEL, { enableCpuMemArena: false, enableMemPattern: false, intraOpNumThreads: 1, interOpNumThreads: 1 });
+const session = await ort.InferenceSession.create(MODEL, { enableCpuMemArena: false, enableMemPattern: false, intraOpNumThreads: Math.min(4, os.availableParallelism()), interOpNumThreads: 1 });
 
 async function record(text) {
   const sounds = await phonetic(text);
@@ -143,4 +144,7 @@ if (process.argv.includes('--check')) {
     await rename(`${file}.part`, file);
     if (process.env.VOICE_DEBUG) console.log(sounds, `${(pcm.length / RATE).toFixed(2)} s`, rests(pcm, 0.07).gaps.map(([a, b]) => `${(a / RATE).toFixed(2)}+${Math.round((b - a) / 24)}ms`).join(' '), `${Math.round(process.resourceUsage().maxRSS / 1024)} MB`);
   }
+  // The engine sometimes never finishes shutting down, so end without asking it. Callers look at the files, not the exit code.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  process.kill(process.pid, 'SIGKILL');
 }

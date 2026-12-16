@@ -341,7 +341,7 @@ try {
   await a.getByText('Current track: theme.wav').waitFor();
   await a.getByLabel('Default volume').fill('42');
   await a.getByRole('button', { name: 'Preview at this volume' }).click();
-  await until('volume preview', () => a.locator('audio').evaluate((el: HTMLAudioElement) => !el.paused && Math.abs(el.volume - 0.42) < 0.01));
+  await until('volume preview', () => a.getByTestId('music-panel').locator('audio').evaluate((el: HTMLAudioElement) => !el.paused && Math.abs(el.volume - 0.42) < 0.01));
   ok(true, 'the admin preview plays at the chosen volume');
   await a.getByRole('button', { name: 'Stop preview' }).click();
   await a.getByRole('button', { name: 'Save music settings' }).click();
@@ -459,6 +459,11 @@ try {
   const [hers, his] = [await spoken.body(), await someone.body()];
   ok(spoken.headers()['content-type'] === 'audio/wav' && hers.length > 6 * 48000 && hers.length < 14 * 48000 && !hers.equals(his), 'each person has their own recorded greeting');
   ok((await fetch(`${BASE}/api/greeting`)).status === 401, 'the greeting is for signed-in people only');
+  ok((await (await fetch(`${BASE}/api/health?voice`)).json()).voice === 'ready', 'the health check says the voice is ready');
+  await a.goto('/admin/branding');
+  await a.getByTestId('voice-status').getByText('The doll’s voice is ready for everyone').waitFor();
+  await a.getByTestId('voice-status').scrollIntoViewIfNeeded();
+  await shot(a, '15d-voice-status', false);
   for (const sizes of [[[1920, 1080], [1440, 900], [1366, 650]], [[1024, 768], [820, 1180], [844, 390]], [[390, 664], [375, 553], [320, 568]]]) await Promise.all(sizes.map(async ([width, height]) => {
     const hello = await person({ viewport: { width, height }, storageState: { ...session, origins: [] } });
     // The test tool's own scripts count as clicks, so only a real one may.

@@ -1,5 +1,5 @@
 import { frontSpec, specFromTemplate } from '@/lib/design-defaults';
-import { LAYOUTS, PHOTO_SLOT, designName, designSpecSchema, type DesignSpec, type Issue } from '@/lib/design-spec';
+import { LAYOUTS, PHOTO_SLOT, WORDS_SLOT, designName, designSpecSchema, isExtra, isTeammatePhoto, type DesignSpec, type Issue } from '@/lib/design-spec';
 import { log, SYSTEM, type Actor } from './activity';
 import { renderDesign, type RenderContext } from './art/render';
 import type { Answer } from './chains';
@@ -9,19 +9,23 @@ import { AppError } from './errors';
 import { allTeams, noteRules, notesAbout } from './notes';
 import { drawFirstLook } from './pictures';
 import { getSetting } from './settings';
+import { filesOf, forget, photoSpec, prune, wordsSpec } from './photo-file';
 import { saveAsset } from './storage';
 import { claudeWords, printWords, ruleWords, waitsForClaude, type Words } from './words';
+import { photoOf, wordsOf } from './answers';
 import type { SymbolName } from '@/lib/symbols';
 
 export const parseIssues = (value: unknown) => (value ?? []) as Issue[];
 const hasErrors = (value: unknown) => parseIssues(value).some((i) => i.level === 'error');
-/** The three designs made from feedback, without a photo the employee added. */
-export const fromFeedback = <T extends { slot: number }>(designs: T[]) => designs.filter((d) => d.slot !== PHOTO_SLOT);
+/** The three designs made from feedback, without the photos. */
+export const fromFeedback = <T extends { slot: number }>(designs: T[]) => designs.filter((d) => !isExtra(d.slot));
 
 /** What one design is filled with. */
 type Fill = { answers: Pick<Answer, 'role' | 'value'>[]; symbol: SymbolName | null };
 /** One teammate's answers go into all three designs. */
-const fromAnswers = (answers: Answer[]): Fill[] => [1, 2, 3].map(() => ({ answers, symbol: null }));
+const fromAnswers = (answers: Answer[]): Fill[] => [1, 2, 3].map(() => ({ answers: wordsOf(answers), symbol: null }));
+/** Feedback that is only a photo still makes three designs, with built-in words. */
+const fromFeedback3 = (id: string, answers: unknown): Fill[] => (wordsOf(answers).some((a) => a.value) ? fromAnswers(answers as Answer[]) : fromWords(ruleWords({ id, notes: [], names: [] })));
 /** Several teammates' words have become three ideas, one for each design. */
 const fromWords = ({ ideas }: Words): Fill[] => ideas.map((i) => ({ symbol: i.symbol, answers: [{ role: 'headline', value: i.line }, { role: 'strength', value: i.title }, { role: 'example', value: i.detail }] }));
 
@@ -77,7 +81,7 @@ export async function generateDesigns(chainId: string) {
       await log(db, SYSTEM, { action: 'design.feedback_changed', summary: 'New feedback arrived after the designs were approved', employeeId: entry.recipientId, entity: ['DesignSet', existing.id] });
       return;
     }
-    const frozen = await Promise.all((await draftSpecs(fromAnswers(entry.answers as Answer[]), entry.recipient.fullName, chain.team.name)).map(freeze));
+    const frozen = await Promise.all((await draftSpecs(fromFeedback3(entry.recipientId, entry.answers), entry.recipient.fullName, chain.team.name)).map(freeze));
     await db.$transaction(async (tx) => {
       const [person] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Employee" WHERE id = ${entry.recipientId} AND "enrolledAt" <= ${chain.publishedAt} FOR UPDATE`;
       if (!person) return;
@@ -89,6 +93,7 @@ export async function generateDesigns(chainId: string) {
       for (const design of fromFeedback(set.designs)) await addRevision(tx, design.id, frozen[design.slot - 1], SYSTEM, now ? 'Updated feedback' : 'Generated from feedback');
       await log(tx, SYSTEM, { action: 'design.created', summary: 'Created three design drafts from the feedback they received', employeeId: entry.recipientId, entity: ['DesignSet', set.id] });
     });
+    await syncTeammateDesigns(entry.recipientId);
   }
 }
 
@@ -107,8 +112,11 @@ export async function generatePendingDesigns() {
   }
 }
 
+/** Whether the notes that words were made from are all still as they were. A teammate may have changed one meanwhile. */
+const unchanged = async (tx: Tx, noteIds: string[]) => (await tx.feedback.count({ where: { id: { in: noteIds }, current: true } })) === noteIds.length;
+
 const namesIn = (notes: Awaited<ReturnType<typeof notesAbout>>) => notes.flatMap((n) => [n.author.fullName, n.recipient.fullName]);
-const textsIn = (notes: Awaited<ReturnType<typeof notesAbout>>) => notes.map((n) => (n.answers as Answer[]).map((a) => a.value).join('\n'));
+const textsIn = (notes: Awaited<ReturnType<typeof notesAbout>>) => notes.map((n) => wordsOf(n.answers).map((a) => a.value).filter(Boolean).join('\n')).filter(Boolean);
 const linesOf = (words: unknown) => ((words as Words | null)?.ideas ?? []).map((i) => i.line);
 
 /**
@@ -131,18 +139,23 @@ export async function makeNoteDesigns(batch = 8, together = 4) {
   const one = async ({ employee, team, setId }: (typeof todo)[number]) => {
     const notes = await notesAbout(employee.id, employee.enrolledAt);
     if (!notes.length) return;
-    const words = await printWords({ id: employee.id, notes: textsIn(notes), names: namesIn(notes) }, !!setId);
+    const input = { id: employee.id, notes: textsIn(notes), names: namesIn(notes) };
+    // Only photos and no words: nothing for Claude to read, so the built-in words are used.
+    const words = input.notes.length ? await printWords(input, !!setId) : ruleWords(input);
     if (words === 'later') return;
     made++;
-    if (setId) return void (await replaceWords(SYSTEM, setId, words));
+    const basis = notes.map((n) => n.id);
+    if (setId) return void (await replaceWords(SYSTEM, setId, words, basis));
     const frozen = await Promise.all((await draftSpecs(fromWords(words), employee.fullName, team)).map(freeze));
     await db.$transaction(async (tx) => {
       const [person] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Employee" WHERE id = ${employee.id} AND "enrolledAt" = ${employee.enrolledAt} AND "deletedAt" IS NULL FOR UPDATE`;
-      if (!person || (await tx.designSet.findUnique({ where: { employeeId: employee.id } }))) return;
+      // A note changed while the words were written: the next round starts again from what is there now.
+      if (!person || (await tx.designSet.findUnique({ where: { employeeId: employee.id } })) || !(await unchanged(tx, basis))) return;
       const set = await tx.designSet.create({ data: { employeeId: employee.id, words: asJson(words), designs: { create: [1, 2, 3].map((slot) => ({ slot })) } }, include: { designs: true } });
       for (const design of set.designs) await addRevision(tx, design.id, frozen[design.slot - 1], SYSTEM, words.by === 'claude' ? 'Written by Claude from their feedback' : 'Built-in words chosen from their feedback');
       await log(tx, SYSTEM, { action: 'design.created', summary: `Created three design drafts from what ${notes.length === 1 ? 'a teammate' : `${notes.length} teammates`} wrote`, employeeId: employee.id, entity: ['DesignSet', set.id] });
     });
+    await syncTeammateDesigns(employee.id);
   };
   const now = todo.filter((t) => !waitsForClaude(t.employee.id)).slice(0, batch);
   for (let i = 0; i < now.length; i += together) {
@@ -152,15 +165,18 @@ export async function makeNoteDesigns(batch = 8, together = 4) {
 }
 
 /** New words for someone who has designs already. If they can see their designs, they see the new ones at once. */
-async function replaceWords(actor: Actor, setId: string, words: Words) {
+async function replaceWords(actor: Actor, setId: string, words: Words, basis?: string[]) {
   const set = await db.designSet.findUniqueOrThrow({ where: { id: setId }, include: { employee: { include: { team: true } }, designs: true } });
   const frozen = await Promise.all((await draftSpecs(fromWords(words), set.employee.fullName, set.employee.team?.name ?? '')).map(freeze));
-  await db.$transaction(async (tx) => {
+  const saved = await db.$transaction(async (tx) => {
+    // Words are left unwritten when a note changed meanwhile, so that the worker writes them again.
+    if (basis && !(await unchanged(tx, basis))) return false;
     for (const design of fromFeedback(set.designs)) await addRevision(tx, design.id, frozen[design.slot - 1], actor, words.by === 'claude' ? 'New words by Claude' : 'New built-in words');
     await tx.designSet.update({ where: { id: setId }, data: { words: asJson(words) } });
     await log(tx, actor, { action: 'design.regenerated', summary: 'Made all three designs again from their feedback', employeeId: set.employeeId, entity: ['DesignSet', setId] });
+    return true;
   });
-  if (actor === SYSTEM && set.status !== 'DRAFT') await approveLatest(actor, setId);
+  if (saved && actor === SYSTEM && set.status !== 'DRAFT') await approveLatest(actor, setId);
 }
 
 /** A print problem leaves the approved version in place and the new one waiting for an admin. */
@@ -198,17 +214,109 @@ export async function regenerateSet(actor: Actor, setId: string, keepWords = fal
     const notes = await notesAbout(set.employeeId, set.employee.enrolledAt);
     const input = { id: set.employeeId, notes: textsIn(notes), names: namesIn(notes), avoid: linesOf(saved) };
     if (!notes.length) throw new AppError('Nothing that was written about this person counts any more.');
-    return replaceWords(actor, setId, (await claudeWords(input)) ?? ruleWords(input));
+    return replaceWords(actor, setId, (input.notes.length && (await claudeWords(input))) || ruleWords(input));
   }
   const { chain, chainId, feedbackId } = { ...set, chain: set.chain, chainId: set.chainId!, feedbackId: set.feedbackId };
   const feedback = await db.feedback.findFirst({ where: { recipientId: set.employeeId, current: true, turn: { chainId } }, orderBy: { submittedAt: 'desc' } })
     ?? await db.feedback.findUniqueOrThrow({ where: { id: feedbackId } });
-  const frozen = await Promise.all((await draftSpecs(fromAnswers(feedback.answers as Answer[]), set.employee.fullName, chain.team.name)).map(freeze));
+  const frozen = await Promise.all((await draftSpecs(fromFeedback3(set.employeeId, feedback.answers), set.employee.fullName, chain.team.name)).map(freeze));
   await db.$transaction(async (tx) => {
     for (const design of fromFeedback(set.designs)) await addRevision(tx, design.id, frozen[design.slot - 1], actor, 'Regenerated from feedback');
     await tx.designSet.update({ where: { id: setId }, data: { feedbackId: feedback.id, feedbackChanged: false } });
     await log(tx, actor, { action: 'design.regenerated', summary: 'Regenerated all three drafts from feedback', employeeId: set.employeeId, entity: ['DesignSet', setId] });
   });
+}
+
+/** What teammates gave this person that counts for their T-shirt, by who gave it: a photo, words, or both. */
+async function given(set: { employeeId: string; chainId: string | null; employee: { enrolledAt: Date } }) {
+  const all = set.chainId
+    ? await db.feedback.findMany({ where: { current: true, recipientId: set.employeeId, turn: { chainId: set.chainId, status: 'SUBMITTED' } }, include: { author: true } })
+    : await notesAbout(set.employeeId, set.employee.enrolledAt);
+  return new Map(all.map((f) => [f.authorId, {
+    photoId: photoOf(f.answers), text: wordsOf(f.answers).map((a) => a.value).filter(Boolean).join('\n\n'),
+    name: f.author.deletedAt ? null : f.author.fullName,
+  }] as const));
+}
+
+const specIn = (d: { currentRevision: { spec: unknown } | null }) => d.currentRevision?.spec as DesignSpec | null;
+
+/**
+ * Keeps what teammates gave someone in step with their T-shirt choices, until that person submits their T-shirt. Each
+ * photo a teammate sent is a design of its own, from design 5 on: a changed photo is drawn again, a removed one goes.
+ * The words they chose to print (design 99) follow what that teammate wrote, and go if the words are gone. Where designs
+ * go out by themselves, a new photo is on offer at once; otherwise it waits for an admin like the rest.
+ */
+export async function syncTeammateDesigns(recipientId: string) {
+  const choice = await getSetting('shirtChoice');
+  const set = await db.designSet.findUnique({ where: { employeeId: recipientId }, include: { designs: { include: { currentRevision: true } }, employee: { include: { order: true } } } });
+  if (!set || set.employee.order || !choice.designOpen) return 0;
+  const gifts = await given(set);
+  const sent = new Map([...gifts].flatMap(([author, g]) => (choice.photo && g.photoId ? [[author, { photoId: g.photoId, name: g.name ?? 'a former teammate' }] as const] : [])));
+  const photoBy = (d: { currentRevision: { spec: unknown } | null }) => specIn(d)?.photoBy ?? '';
+  const photoIn = (d: { currentRevision: { spec: unknown } | null }) => specIn(d)?.backArtwork?.onDarkId ?? null;
+  const theirs = set.designs.filter((d) => isTeammatePhoto(d.slot));
+  const draw = choice.photo ? [...sent].filter(([author, p]) => photoIn(theirs.find((d) => photoBy(d) === author) ?? { currentRevision: null }) !== p.photoId) : [];
+  const frozen = (await Promise.all(draw.map(async ([author, p]) => [author, await freeze(await photoSpec(p.photoId, author))] as const)))
+    .filter(([, f]) => !hasErrors(f.issues));
+  // The words they chose: drawn again when the teammate changed them, gone when there are none any more.
+  const chosen = set.designs.find((d) => d.slot === WORDS_SLOT && d.approvedRevisionId);
+  const writer = chosen && specIn(chosen)?.wordsBy;
+  const now = writer ? gifts.get(writer) : undefined;
+  let words: Frozen | 'gone' | null = null;
+  if (chosen && (!now?.text || !now.name)) words = 'gone';
+  else if (chosen && now && now.text !== specIn(chosen)?.text.headline) {
+    const f = await freeze(await wordsSpec(now.text, writer!, firstName(now.name!)));
+    words = hasErrors(f.issues) ? 'gone' : f;
+  }
+  if (!frozen.length && !words && (!choice.photo || theirs.every((d) => sent.has(photoBy(d))))) return 0;
+  const auto = (await getSetting('release')).auto;
+  const dropped: Awaited<ReturnType<typeof filesOf>>[] = [];
+  const touched: string[] = [];
+  await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "DesignSet" WHERE id = ${set.id} FOR UPDATE`;
+    if (await tx.shirtOrder.findUnique({ where: { employeeId: recipientId } })) return;
+    const designs = await tx.design.findMany({ where: { setId: set.id }, include: { currentRevision: true } });
+    const drop = async (d: (typeof designs)[number], summary: string) => {
+      if (await tx.orderRevision.count({ where: { designRevision: { designId: d.id } } })) return;
+      dropped.push(await filesOf(tx, { designId: d.id }));
+      await tx.design.delete({ where: { id: d.id } });
+      await log(tx, SYSTEM, { action: 'design.photo_removed', summary, employeeId: recipientId, entity: ['DesignSet', set.id] });
+    };
+    if (choice.photo) for (const d of designs.filter((x) => isTeammatePhoto(x.slot) && !sent.has(photoBy(x)))) await drop(d, 'A photo a teammate had sent was taken back');
+    let next = Math.max(PHOTO_SLOT, ...designs.filter((d) => isTeammatePhoto(d.slot)).map((d) => d.slot)) + 1;
+    for (const [author, f] of frozen) {
+      const existing = designs.find((x) => isTeammatePhoto(x.slot) && photoBy(x) === author);
+      // There is room for 94 photos per person, far more than a team sends.
+      if ((existing && photoIn(existing) === sent.get(author)!.photoId) || (!existing && next >= WORDS_SLOT)) continue;
+      const design = existing ?? (await tx.design.create({ data: { setId: set.id, slot: next++ } }));
+      const revision = await addRevision(tx, design.id, f, SYSTEM, `Photo from ${sent.get(author)!.name}`);
+      if (auto || set.status === 'DRAFT') await tx.design.update({ where: { id: design.id }, data: { approvedRevisionId: revision.id } });
+      touched.push(design.id);
+      await log(tx, SYSTEM, { action: 'design.photo', summary: `${existing ? 'Changed the photo' : 'Added a photo'} from ${sent.get(author)!.name} to their T-shirt choices`, employeeId: recipientId, entity: ['DesignRevision', revision.id] });
+    }
+    const mine = designs.find((d) => d.slot === WORDS_SLOT && d.approvedRevisionId && specIn(d)?.wordsBy === writer);
+    if (mine && words === 'gone') await drop(mine, 'The words a teammate had written were changed, so they are no longer a choice');
+    else if (mine && words) {
+      const revision = await addRevision(tx, mine.id, words as Frozen, SYSTEM, `Words from ${now!.name}, as changed`);
+      await tx.design.update({ where: { id: mine.id }, data: { approvedRevisionId: revision.id } });
+      touched.push(mine.id);
+      await log(tx, SYSTEM, { action: 'design.words', summary: `${now!.name} changed the words they wrote, and the T-shirt choice with them`, employeeId: recipientId, entity: ['DesignRevision', revision.id] });
+    }
+  });
+  for (const files of dropped) await forget(files);
+  for (const id of touched) await prune(id);
+  return touched.length + dropped.length;
+}
+/**
+ * After someone changed what they wrote in a finished chain: the designs of the person it is about are made again from
+ * it, unless they have ordered. Where designs go out by themselves, they see the new ones at once.
+ */
+export async function refreshChainDesigns(recipientId: string, chainId: string) {
+  const set = await db.designSet.findFirst({ where: { employeeId: recipientId, chainId, employee: { order: null } } });
+  if (!set) return false;
+  await regenerateSet(SYSTEM, set.id);
+  if (set.status !== 'DRAFT' && (await getSetting('release')).auto) await approveLatest(SYSTEM, set.id);
+  return true;
 }
 
 export async function previewDesign(raw: unknown) {
@@ -256,8 +364,8 @@ export async function approveSet(actor: Actor, setId: string, seenRevisionIds: s
       if (!d.currentRevisionId || !seenRevisionIds.includes(d.currentRevisionId)) throw new AppError('A design changed while you were reviewing. Refresh and check it again.');
       if (hasErrors(d.currentRevision!.issues)) throw new AppError(`Design ${d.slot} has a print problem. Fix it before approving.`);
     }
-    // A photo of their own goes along when it is on offer, was seen and can be printed. It never holds back the other three.
-    const photo = set.designs.filter((d) => d.slot === PHOTO_SLOT && d.approvedRevisionId && d.currentRevisionId && seenRevisionIds.includes(d.currentRevisionId) && !hasErrors(d.currentRevision!.issues));
+    // Photos and chosen words go along when they were seen and can be printed; what the employee chose only while it is on offer. They never hold back the other three.
+    const photo = set.designs.filter((d) => isExtra(d.slot) && (isTeammatePhoto(d.slot) || d.approvedRevisionId) && d.currentRevisionId && seenRevisionIds.includes(d.currentRevisionId) && !hasErrors(d.currentRevision!.issues));
     for (const d of [...made, ...photo]) if (d.approvedRevisionId !== d.currentRevisionId) await tx.design.update({ where: { id: d.id }, data: { approvedRevisionId: d.currentRevisionId } });
     await tx.designSet.update({ where: { id: setId }, data: { status: set.status === 'RELEASED' ? 'RELEASED' : 'APPROVED', approvedAt: new Date() } });
     const versions = (pick: 'approvedRevision' | 'currentRevision') => Object.fromEntries(set.designs.map((d) => [designName(d.slot).toLowerCase(), d[pick] ? `revision ${d[pick].number}` : null]));
@@ -331,7 +439,7 @@ export async function releaseAutomatically() {
     try {
       // Ready to look at before anybody is told. If that fails, the website draws them when they are opened.
       await drawFirstLook(set.id).catch((error) => console.error(`[worker] pictures for set ${set.id} failed`, error));
-      if (set.status === 'DRAFT') await approveSet(SYSTEM, set.id, made.map((d) => d.currentRevision!.id));
+      if (set.status === 'DRAFT') await approveSet(SYSTEM, set.id, set.designs.flatMap((d) => d.currentRevision?.id ?? []));
       released += await releaseSets(SYSTEM, [set.id]);
     } catch (error) {
       // Usually someone is editing it right now. Either way the next round picks it up, and the others go on.

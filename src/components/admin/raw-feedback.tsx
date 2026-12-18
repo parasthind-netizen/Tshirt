@@ -18,6 +18,8 @@ export function RawFeedback({ turnId }: { turnId: string }) {
           <section key={e.revision} className={e.current ? '' : 'mt-6 border-t border-line pt-5 opacity-75'}>
             {entries.length > 1 && <h3 className="mb-2">{e.current ? 'Current version' : `Replaced version ${e.revision}`}</h3>}
             <dl className="space-y-4">{e.answers.map((a) => <div key={a.id}><dt className="hint">{a.prompt}</dt><dd className="whitespace-pre-wrap">{a.value}</dd></div>)}</dl>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            {e.photo && <img src={e.photo} alt={`Photo sent with version ${e.revision}`} className="mt-4 max-h-72 w-auto max-w-full rounded-xl border border-line object-contain" />}
           </section>
         ))}
       </Dialog>
@@ -36,7 +38,7 @@ export function RawNotes({ employeeId }: { employeeId: string }) {
       <button type="button" className="btn btn-quiet btn-sm" disabled={pending} onClick={async () => { const r = await act(() => openNotes(employeeId)); if (r) setNotes(r.data); }}>Read feedback</button>
       <Dialog open={!!notes} onClose={() => setNotes(null)} title={notes ? `Feedback about ${notes.about}` : ''}>
         <p className="hint mb-5">Confidential. Opening this was recorded in the activity log.</p>
-        <dl className="space-y-5 text-left">{notes?.entries.map((e) => <div key={e.id}><dt className="font-semibold">{e.author}</dt><dd className="mt-0.5 whitespace-pre-wrap">{e.text}</dd></div>)}</dl>
+        <dl className="space-y-5 text-left">{notes?.entries.map((e) => <div key={e.id}><dt className="font-semibold">{e.author}</dt><dd className="mt-0.5 whitespace-pre-wrap">{e.text}{/* eslint-disable-next-line @next/next/no-img-element */}{e.photo && <img src={e.photo} alt={`Photo from ${e.author}`} className="mt-3 max-h-72 w-auto max-w-full rounded-xl border border-line object-contain" />}</dd></div>)}</dl>
       </Dialog>
     </>
   );

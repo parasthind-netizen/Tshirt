@@ -70,7 +70,7 @@ export function excerpt(text: string, max: number) {
   return `${(cut.includes(' ') ? cut.slice(0, cut.lastIndexOf(' ')) : cut).replace(/[\s,;:–-]+$/, '')}…`;
 }
 
-const ROOM = { quote: [90, 110], stack: [60, 70], badge: [80, 40], artwork: [90, 110] } as const;
+const ROOM = { quote: [90, 110], stack: [60, 70], badge: [80, 40], artwork: [90, 110], letter: [600, 0] } as const;
 
 /** Turn an admin's default design into one person's design, using only the feedback that person received. */
 export function specFromTemplate(t: DesignTemplate, answers: { role: string; value: string }[], person: { firstName: string; team: string }, front: FrontTemplate, symbol: SymbolName | null = null): DesignSpec {
@@ -85,7 +85,7 @@ export function specFromTemplate(t: DesignTemplate, answers: { role: string; val
   const support = pick(t.supportFrom, t.supportText, supportRoom);
   const footer = t.footer.replace(/\{\{\s*first_name\s*\}\}/g, person.firstName).replace(/\{\{\s*team_name\s*\}\}/g, person.team);
   return {
-    layout: t.layout, font: t.font, symbol: t.symbol ? symbol : null, colours: t.colours, placement: t.placement, backArtwork: t.backArtwork, ...frontSpec(front),
+    layout: t.layout, font: t.font, symbol: t.symbol ? symbol : null, colours: t.colours, placement: t.placement, backArtwork: t.backArtwork, photoBy: null, wordsBy: null, ...frontSpec(front),
     // A question set without every role can yield the same words twice; print them once.
     text: { headline: main, support: support === main ? '' : support, footer: [...footer].slice(0, 60).join('') },
   };

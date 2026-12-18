@@ -5,7 +5,7 @@ import { DesignEditor } from '@/components/admin/design-editor';
 import { RawFeedback, RawNotes } from '@/components/admin/raw-feedback';
 import { SetActions } from '@/components/admin/set-actions';
 import { Notice, PageHead, Pill } from '@/components/ui/bits';
-import { designSpecSchema, PHOTO_SLOT } from '@/lib/design-spec';
+import { designSpecSchema, PHOTO_SLOT, WORDS_SLOT } from '@/lib/design-spec';
 import { formatWhen } from '@/lib/dates';
 import { db } from '@/server/db';
 import { fromFeedback, parseIssues } from '@/server/designs';
@@ -32,7 +32,7 @@ export default async function DesignSetPage({ params }: { params: Promise<{ setI
   const authors = feedback ? [] : (await notesAbout(set.employeeId, set.employee.enrolledAt)).map((n) => n.author.fullName);
   const words = set.words as Words | null;
   // A photo they removed stays only for an earlier order, and is not edited here.
-  const designs = set.designs.filter((d) => d.slot !== PHOTO_SLOT || d.approvedRevisionId);
+  const designs = set.designs.filter((d) => (d.slot !== PHOTO_SLOT && d.slot !== WORDS_SLOT) || d.approvedRevisionId);
   const pending = designs.some((d) => d.currentRevisionId !== d.approvedRevisionId);
   const blocked = fromFeedback(set.designs).filter((d) => parseIssues(d.currentRevision!.issues).some((i) => i.level === 'error')).map((d) => d.slot);
   return (

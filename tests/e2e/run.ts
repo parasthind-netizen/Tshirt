@@ -338,6 +338,16 @@ try {
   await people.meera.page.getByRole('heading', { name: /your turn/i }).waitFor();
   await shot(people.meera.page, '08-home-mobile');
   await write('meera', 'Calm problem solver', 'When the Friday release broke, she traced the fault and talked everyone through the fix.', 'Keeps her head when everything is on fire');
+  const m = people.meera.page;
+  await m.getByRole('button', { name: 'Edit feedback' }).click();
+  await m.getByLabel(/specific example/).fill('When the Friday release broke, she found the fault in minutes and calmly talked everyone through the fix.');
+  await m.waitForTimeout(500);
+  await shot(m, '08b-edit-feedback-mobile', false);
+  await m.getByRole('button', { name: 'Review changes' }).click();
+  await m.getByRole('button', { name: 'Save changes' }).click();
+  await m.getByText('Your changes are saved.').waitFor();
+  await m.getByText('found the fault in minutes').waitFor();
+  ok((await q('SELECT count(*)::int n FROM "Feedback" f JOIN "Employee" e ON e.id = f."authorId" WHERE e.email = $1', [mail('meera')]))[0].n === 2 && (await statuses()) === 'SUBMITTED,SUBMITTED,OPEN', 'submitted feedback can be changed, without reopening the turn');
   await people.nishtha.page.goto('/portal');
   await people.nishtha.page.getByRole('heading', { name: /your turn/i }).waitFor();
   await people.nishtha.page.waitForTimeout(600);
@@ -513,6 +523,9 @@ try {
   await shot(n, '15-reveal-back', false);
   const [order] = await q('SELECT o.reference, o.id, r."designSlot", r.size, r."colourName", r.quantity, r."submittedAt", r."designRevisionId" FROM "ShirtOrder" o JOIN "OrderRevision" r ON r."orderId" = o.id');
   ok(order.designSlot === 2 && order.size === 'M' && order.colourName === 'Navy' && order.quantity === 1 && order.submittedAt, 'saved Design 2, M, Navy, quantity one, with a timestamp');
+  await people.meera.page.goto('/portal/feedback');
+  await people.meera.page.getByText('Nishtha has submitted their T-shirt for printing, so this is final now.').waitFor();
+  ok(!(await people.meera.page.getByRole('button', { name: 'Edit feedback' }).count()), 'once Nishtha has submitted her T-shirt, feedback about her is final');
   // A browser with an empty cache, opened straight on the reveal, so every artwork request belongs to it.
   const fresh = await person({ storageState: await people.nishtha.context.storageState() });
   const textures: string[] = [];
@@ -893,7 +906,7 @@ try {
   await until('designs released again', () => ['aarav', 'kavya'].every((x) => inbox.some((m) => m.id > secondRound && m.to === mail(x) && /T-shirt has been released/.test(m.subject))), 90_000);
   ok(true, 'feedback, designs, release and emails all run again by themselves');
   // The earlier part left the choice of design and colour fixed for everyone.
-  await q(`UPDATE "Setting" SET value = value || '{"designOpen":true,"colourOpen":true,"typeOpen":true}'::jsonb WHERE key = 'shirtChoice'`);
+  await q(`UPDATE "Setting" SET value = value || '{"designOpen":true,"colourOpen":true,"typeOpen":true,"ownPhoto":true}'::jsonb WHERE key = 'shirtChoice'`);
   const r2 = people.aarav.page;
   await r2.goto('/portal/designs');
   await loaded(r2, '[role=radio] img', 6);

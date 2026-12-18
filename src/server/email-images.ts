@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
-import { PHOTO_SLOT } from '@/lib/design-spec';
+import { isExtra } from '@/lib/design-spec';
 import { composeMockup } from './art/mockup';
 import { db, type Db } from './db';
 import { getSetting } from './settings';
@@ -61,8 +61,8 @@ async function load(kind: string, id: string): Promise<{ content: Buffer; type: 
     case 'designs': {
       const set = await db.designSet.findUnique({ where: { id }, include: { designs: { orderBy: { slot: 'asc' }, include: { approvedRevision: true } } } });
       const colour = await db.shirtColour.findFirst({ where: { active: true }, orderBy: { sort: 'asc' } });
-      // The three designs that were released. A photo they added later is not part of that message.
-      const released = set?.designs.flatMap((d) => (d.slot !== PHOTO_SLOT && d.approvedRevision) || []) ?? [];
+      // The three designs that were released. Photos are not part of that message.
+      const released = set?.designs.flatMap((d) => (!isExtra(d.slot) && d.approvedRevision) || []) ?? [];
       if (!released.length || !colour) return null;
       return { content: await shirtsBanner(released.map((r) => ({ assetId: colour.tone === 'DARK' ? r.backDarkId : r.backLightId, side: 'back' as const, hex: colour.hex }))), type: 'jpeg' };
     }

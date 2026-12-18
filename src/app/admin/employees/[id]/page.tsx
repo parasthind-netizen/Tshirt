@@ -118,7 +118,7 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
                   <p className="flex items-center justify-between font-medium">{designName(d.slot)}{now?.designSlot === d.slot ? <Pill tone="ok">Chosen</Pill> : d.approvedRevisionId ? <Pill tone="accent">{d.slot === PHOTO_SLOT ? 'On offer' : 'Approved'}</Pill> : d.slot === PHOTO_SLOT ? <Pill tone="neutral">Removed</Pill> : <Pill tone="warn">Draft</Pill>}</p>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={shot(shown.id, 'back', firstColour?.hex ?? '#1b2a4a')} alt={`Back of ${designName(d.slot).toLowerCase()}`} width={1360} height={1200} className="shirt mt-2 w-full" loading="lazy" />
-                  <p className="hint">{d.slot !== PHOTO_SLOT ? `Revision ${shown.number}` : d.approvedRevisionId ? 'Uploaded by them' : 'Removed. Kept only for an earlier version of their order.'}</p>
+                  <p className="hint">{d.slot < PHOTO_SLOT ? `Revision ${shown.number}` : d.slot > PHOTO_SLOT ? shown.note : d.approvedRevisionId ? 'Uploaded by them' : 'Removed. Kept only for an earlier version of their order.'}</p>
                   {d.slot === PHOTO_SLOT && d.approvedRevisionId && <div className="mt-3"><RemovePhoto employeeId={id} name={e.fullName} /></div>}
                 </li>
               );

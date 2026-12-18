@@ -39,7 +39,7 @@ export async function portalState(employeeId: string) {
       where: { id: employeeId },
       include: {
         team: true, department: true, teamRequests: { where: { status: 'PENDING' } },
-        designSet: { include: { designs: { orderBy: { slot: 'asc' }, include: { approvedRevision: { select: { id: true, number: true } } } } } },
+        designSet: { include: { designs: { orderBy: { slot: 'asc' }, include: { approvedRevision: { select: { id: true, number: true, spec: true } } } } } },
         order: { include: { revisions: { orderBy: { number: 'desc' }, take: 1 } } },
       },
     }),
@@ -56,10 +56,10 @@ export async function portalState(employeeId: string) {
     open, notes: open && !turn && employee.team ? await noteState(employeeId, employee.team.id) : null,
     gathering: !open && !turn && employee.team ? await gathering(employeeId, employee.team.id, event.timezone) : null,
     turn: turn && { ...turn, questions: parseQuestions(turn.chain.questions) },
-    designs: released ? released.designs.filter((d) => d.approvedRevision).map((d) => ({ slot: d.slot, revisionId: d.approvedRevision!.id })) : null,
+    designs: released ? released.designs.filter((d) => d.approvedRevision).map((d) => ({ slot: d.slot, revisionId: d.approvedRevision!.id, photoBy: (d.approvedRevision!.spec as { photoBy?: string | null }).photoBy ?? null, wordsBy: (d.approvedRevision!.spec as { wordsBy?: string | null }).wordsBy ?? null })) : null,
     window: selectionWindow({ deadline: event.selectionDeadline, reopened: released?.selectionReopened ?? false, status: order?.status }),
-    /** Whether they may print a photo of their own instead. */
-    photo: choice.photo && choice.designOpen,
+    /** Whether they may upload a photo of their own to print instead. */
+    photo: choice.photo && choice.ownPhoto && choice.designOpen,
   };
 }
 export type PortalState = Awaited<ReturnType<typeof portalState>>;

@@ -32,6 +32,7 @@ const exists = (id: string) => db.asset.findUnique({ where: { id } }).then(async
 beforeAll(async () => {
   await updateSetting(admin, 'ai', { enabled: false });
   await updateSetting(admin, 'method', { kind: 'open', minimum: 2 });
+  await updateSetting(admin, 'shirtChoice', { ownPhoto: true });
   const department = await db.department.create({ data: { name: 'Photos', nameKey: 'photos' } });
   const team = await db.team.create({ data: { name: 'Photo Team', nameKey: 'photo team', departmentId: department.id } });
   for (const name of ['Priya Shah', 'Meera Joshi', 'Kabir Rao', 'Isha Nair']) {
@@ -212,14 +213,17 @@ describe('a photo of their own', () => {
   it('follows the switches in T-shirt Defaults and the order cutoff', async () => {
     const kabir = people[2];
     const own = (await photoDesign(kabir.employeeId))!;
-    await updateSetting(admin, 'shirtChoice', { photo: false });
+    await updateSetting(admin, 'shirtChoice', { ownPhoto: false });
     await expect(uploadPhoto(kabir, await phonePhoto(3000, 2000))).rejects.toThrow(/switched off/);
-    await expect(orders.submitSelection(kabir, { ...pick, designRevisionId: own.approvedRevisionId! })).rejects.toThrow(/switched off/);
-    expect((await orders.shirtChoices()).photo).toBe(false);
+    await expect(orders.submitSelection(kabir, { ...pick, designRevisionId: own.approvedRevisionId! })).rejects.toThrow(/switched photo T-shirts off/);
+    expect((await orders.shirtChoices()).ownPhoto).toBe(false);
+    await updateSetting(admin, 'shirtChoice', { ownPhoto: true, photo: false });
+    await expect(uploadPhoto(kabir, await phonePhoto(3000, 2000))).rejects.toThrow(/switched off/);
+    expect((await orders.shirtChoices())).toMatchObject({ photo: false, ownPhoto: false });
     await updateSetting(admin, 'shirtChoice', { photo: true, designOpen: false, slot: 1 });
     expect((await orders.shirtChoices()).photo).toBe(false);
     await expect(uploadPhoto(kabir, await phonePhoto(3000, 2000))).rejects.toThrow(/switched off/);
-    await updateSetting(admin, 'shirtChoice', { designOpen: true, slot: null });
+    await updateSetting(admin, 'shirtChoice', { designOpen: true, slot: null, photo: true });
     await updateSetting(admin, 'event', { selectionDeadline: new Date(Date.now() - 60_000).toISOString() });
     await expect(uploadPhoto(kabir, await phonePhoto(3000, 2000))).rejects.toThrow(/closed/);
     await updateSetting(admin, 'event', { selectionDeadline: null });

@@ -4,7 +4,7 @@ import type { DesignSpec, Issue } from '@/lib/design-spec';
 import type { Settings } from '@/lib/settings-schema';
 import { readAsset } from '../storage';
 import { capHeight, linePath, measure, missingCharacters } from './fonts';
-import { badge, quote, stack } from './layouts';
+import { badge, letter, quote, stack } from './layouts';
 
 export type Tone = 'DARK' | 'LIGHT';
 export type ColourOption = { name: string; hex: string; tone: Tone };
@@ -172,7 +172,7 @@ export async function renderDesign(spec: DesignSpec, ctx: RenderContext): Promis
     } else {
       if (!spec.text.headline) add([{ level: 'error', code: 'empty', message: 'Add a headline.' }]);
       const colours = spec.colours[tone === 'DARK' ? 'onDark' : 'onLight'];
-      const draw = { quote, stack, badge }[spec.layout](spec.text, safe, colours, spec.font, spec.symbol);
+      const draw = spec.layout === 'letter' ? letter(spec.text, safe, colours, spec.font) : { quote, stack, badge }[spec.layout](spec.text, safe, colours, spec.font, spec.symbol);
       add(draw.issues);
       body = draw.body;
       contentH = draw.height;

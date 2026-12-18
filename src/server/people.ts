@@ -78,7 +78,7 @@ export async function resetPeople(actor: Actor, rawIds: string[], mode: ResetMod
     await tx.exportBatch.deleteMany({ where: { id: { in: batches }, items: { none: {} } } });
     await tx.shirtOrder.deleteMany({ where: { employeeId: { in: ids } } });
     // Photos they uploaded go for good once the transaction is through.
-    const photos = await filesOf(tx, { design: { slot: PHOTO_SLOT, set: { employeeId: { in: ids } } } });
+    const photos = await filesOf(tx, { design: { slot: { gte: PHOTO_SLOT }, set: { employeeId: { in: ids } } } });
     await tx.designSet.deleteMany({ where: { employeeId: { in: ids } } });
 
     // Accounts. An admin keeps admin access and only loses the employee side.

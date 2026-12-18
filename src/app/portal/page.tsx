@@ -6,7 +6,7 @@ import { OpenLetters, SealedLetters } from '@/components/portal/letters';
 import { Orbit } from '@/components/portal/orbit';
 import { ShirtSlot } from '@/components/shirt/stage-host';
 import { formatWhen } from '@/lib/dates';
-import { PHOTO_SLOT } from '@/lib/design-spec';
+import { shirtName } from '@/lib/design-spec';
 import { shirtChoices, STATUS_LABEL } from '@/server/orders';
 import { people, type NoteState } from '@/server/notes';
 import { portalState, shirtArt, type PortalState } from '@/server/portal';
@@ -46,7 +46,7 @@ function hero(s: PortalState, first: string): Hero {
   }
   if (s.current && s.order) {
     return {
-      title: 'Great pick', lead: `${s.current.designSlot === PHOTO_SLOT ? 'Your photo' : `Design ${s.current.designSlot}`}, size ${s.current.size}, ${s.current.colourName}.`, words: `Made for ${first}`,
+      title: 'Great pick', lead: `${shirtName(s.current.designSlot)}, size ${s.current.size}, ${s.current.colourName}.`, words: `Made for ${first}`,
       body: `Order ${s.order.reference} is ${STATUS_LABEL[s.order.status].toLowerCase()}.${s.window.open ? ` You can still change it${closes}.` : ''}`,
       action: <><Go href="/portal/reveal">Watch the reveal</Go>{s.window.open && <Link className="btn btn-quiet btn-hero" href="/portal/designs">Change my choice</Link>}</>,
     };
@@ -154,7 +154,7 @@ export default async function PortalHome() {
               : `${s.notes.heard} of ${s.notes.need} ${s.notes.heard === 1 && s.notes.need === 1 ? 'has' : 'have'} arrived. ${s.notes.need === 1 ? 'You can read it as soon as it’s here.' : `Once ${s.notes.need} teammates have written, you see who they are and what they wrote.`}`}
           </p>
           <div className="mt-9">
-            {s.notes.about ? <OpenLetters label="Feedback about you" letters={s.notes.about.map((l) => ({ id: l.id, name: l.name, text: l.text, when: formatWhen(l.at, tz, false) }))} /> : <SealedLetters arrived={s.notes.heard} need={s.notes.need} />}
+            {s.notes.about ? <OpenLetters label="Feedback about you" letters={s.notes.about.map((l) => ({ id: l.id, name: l.name, text: l.text, photo: l.photo ? `/api/feedback-photo/${l.id}` : null, when: formatWhen(l.at, tz, false) }))} /> : <SealedLetters arrived={s.notes.heard} need={s.notes.need} />}
           </div>
         </section>
       )}

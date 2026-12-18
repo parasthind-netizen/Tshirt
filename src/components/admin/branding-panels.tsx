@@ -88,7 +88,7 @@ export function PrintLogoPanel({ dark, light, colours, print, drafts, released, 
     const id = ++request.current;
     const spec: DesignSpec = {
       layout: 'quote', font: 'display', symbol: null, text: { headline: 'Preview', support: '', footer: '' }, frontText: null, colours: DEFAULT_COLOURS, placement: { xIn: 0, yIn: 0, scale: 1 },
-      logo: { widthIn: form.logoWidthIn, offsetXIn: form.logoOffsetXIn, topIn: form.logoTopIn }, backArtwork: null, frontArtwork: null,
+      logo: { widthIn: form.logoWidthIn, offsetXIn: form.logoOffsetXIn, topIn: form.logoTopIn }, backArtwork: null, frontArtwork: null, photoBy: null, wordsBy: null,
     };
     const timer = setTimeout(async () => {
       const r = await previewDesign(spec, colourId).catch(() => null);

@@ -3,16 +3,18 @@ import { ArrowLeft, Check, Search, Send } from 'lucide-react';
 import { useDeferredValue, useEffect, useRef, useState } from 'react';
 import { writeNote } from '@/app/actions/portal';
 import { Avatar } from '@/components/portal/avatar';
+import { PhotoField } from '@/components/portal/photo-field';
 import { ShirtSlot } from '@/components/shirt/stage-host';
 import { useAction } from '@/components/ui/use-action';
 
 export type Mate = { id: string; name: string; first: string; registered: boolean; needs: number; question: string };
-type Props = { mates: Mate[]; need: number; wrote: number; toWrite: number; min: number; max: number };
+type Props = { mates: Mate[]; need: number; wrote: number; toWrite: number; min: number; max: number; /** Whether a photo can be sent instead of, or with, the words. */ photos: boolean };
 
 /** Choose a teammate, write, send, next. What was typed for somebody waits for them when another teammate is chosen. */
-export function Writer({ mates, need, wrote, toWrite, min, max }: Props) {
+export function Writer({ mates, need, wrote, toWrite, min, max, photos }: Props) {
   const [chosen, setChosen] = useState<string | null>(null);
   const [texts, setTexts] = useState<Record<string, string>>({});
+  const [pictures, setPictures] = useState<Record<string, File | null>>({});
   const [tried, setTried] = useState(false);
   const [find, setFind] = useState('');
   const [sentTo, setSentTo] = useState<{ name: string; left: number } | null>(null);
@@ -21,8 +23,9 @@ export function Writer({ mates, need, wrote, toWrite, min, max }: Props) {
   const field = useRef<HTMLTextAreaElement>(null);
   const mate = mates.find((m) => m.id === chosen);
   const text = mate ? (texts[mate.id] ?? '') : '';
+  const picture = mate ? (pictures[mate.id] ?? null) : null;
   const size = [...text.trim()].length;
-  const problem = size < min ? `Write at least ${min} characters.` : size > max ? `Shorten this by ${size - max}.` : null;
+  const problem = !picture && size < min ? (size ? `Write at least ${min} characters${photos ? ', or add a photo' : ''}.` : `Write a few lines${photos ? ', or add a photo' : ''}.`) : size > max ? `Shorten this by ${size - max}.` : null;
   // Whole words only, about as many as fit on the shirt.
   const flat = text.replace(/\s+/g, ' ').trimStart();
   const line = useDeferredValue([...flat].length > 80 ? `${[...flat].slice(0, 80).join('').replace(/\s\S*$/, '')}…` : flat);
@@ -40,8 +43,13 @@ export function Writer({ mates, need, wrote, toWrite, min, max }: Props) {
   const send = async () => {
     setTried(true);
     if (!mate || problem) return field.current?.focus();
-    if (!(await act(() => writeNote({ recipientId: mate.id, text })))) return;
+    const form = new FormData();
+    form.set('recipientId', mate.id);
+    form.set('text', text);
+    if (picture) form.set('file', picture);
+    if (!(await act(() => writeNote(form)))) return;
     setTexts(({ [mate.id]: _, ...rest }) => rest);
+    setPictures(({ [mate.id]: _, ...rest }) => rest);
     setSentTo({ name: mate.first, left: Math.max(0, toWrite - 1) });
     setChosen(null);
     setFind('');
@@ -69,7 +77,7 @@ export function Writer({ mates, need, wrote, toWrite, min, max }: Props) {
                     <Avatar name={m.name} lit={suggested.has(m.id)} />
                     <span className="min-w-0 text-left">
                       <span className="block truncate text-[1.05rem] font-bold">{m.name}</span>
-                      <span className={`block text-[0.9rem] ${suggested.has(m.id) ? 'text-accent' : 'text-muted'}`}>{texts[m.id]?.trim() ? 'Draft not sent yet' : m.needs ? `Needs ${m.needs} more` : 'Has enough already'}{!m.registered && ', not registered yet'}</span>
+                      <span className={`block text-[0.9rem] ${suggested.has(m.id) ? 'text-accent' : 'text-muted'}`}>{texts[m.id]?.trim() || pictures[m.id] ? 'Draft not sent yet' : m.needs ? `Needs ${m.needs} more` : 'Has enough already'}{!m.registered && ', not registered yet'}</span>
                     </span>
                   </button>
                 </li>
@@ -86,10 +94,16 @@ export function Writer({ mates, need, wrote, toWrite, min, max }: Props) {
             </div>
             <label className="label mt-6 !text-[1.125rem]" htmlFor="note">{mate.question}</label>
             <textarea ref={field} id="note" className="input" rows={7} value={text} aria-invalid={tried && !!problem} aria-describedby="note-help" onChange={(e) => setTexts((t) => ({ ...t, [mate.id]: e.target.value }))} placeholder="Say what they do well, and a moment that showed it." />
-            <div id="note-help" className="mt-1.5 flex justify-between gap-4 text-[0.9rem] text-muted"><span className={tried && problem ? 'text-bad' : ''}>{tried && problem ? problem : 'A few honest lines are enough.'}</span><span className={`tabular shrink-0 ${size > max ? 'text-bad' : ''}`}>{size} / {max}</span></div>
+            <div id="note-help" className="mt-1.5 flex justify-between gap-4 text-[0.9rem] text-muted"><span className={tried && problem ? 'text-bad' : ''}>{tried && problem ? problem : picture ? 'A few words with the photo are welcome, but not needed.' : 'A few honest lines are enough.'}</span><span className={`tabular shrink-0 ${size > max ? 'text-bad' : ''}`}>{size} / {max}</span></div>
+            {photos && (
+              <div className="mt-5">
+                <p className="label">{picture ? 'Your photo' : 'Or send a photo instead, or as well'}</p>
+                <PhotoField file={picture} onFile={(f) => setPictures((p) => ({ ...p, [mate.id]: f }))} hint={`It can be printed on ${mate.first}’s T-shirt, if ${mate.first} chooses it.`} />
+              </div>
+            )}
             <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-3">
               <button className="btn btn-primary btn-hero" disabled={pending}><Send className="size-5" aria-hidden />{pending ? 'Sending…' : `Send to ${mate.first}`}</button>
-              <p className="hint max-w-xs">{mate.first} will see your name and your words. You can’t change them after sending.</p>
+              <p className="hint max-w-xs">{mate.first} will see your name, your words{photos ? ' and your photo' : ''}, and may print them on their T-shirt with your first name. You can change them until {mate.first} submits a T-shirt for printing.</p>
             </div>
           </div>
         )}

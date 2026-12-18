@@ -208,7 +208,15 @@ export function ChoiceForm({ saved, colours, types, orders }: { saved: Settings[
         {row('Default shirt type', form.typeId ?? '', types.map((c) => [c.id, c.name]), (v) => setForm({ ...form, typeId: v || null }), form.typeOpen, (typeOpen) => setForm({ ...form, typeOpen }), 'shirt type')}
         <label className="flex items-start gap-3">
           <input type="checkbox" className="check mt-0.5" checked={form.photo} disabled={!form.designOpen} onChange={(e) => setForm({ ...form, photo: e.target.checked })} />
-          <span>Employees can print a photo of their own<span className="hint block">{form.designOpen ? 'Next to their three designs they can upload a photo. It is fitted to the back automatically, and the front stays the same.' : 'Only while employees can change the design.'}</span></span>
+          <span>Teammates can send a photo with their feedback<span className="hint block">{form.designOpen ? 'Instead of words, or as well. Each photo becomes a choice next to the three designs, fitted to the back automatically; the front stays the same.' : 'Only while employees can change the design.'}</span></span>
+        </label>
+        <label className="flex items-start gap-3 sm:pl-8">
+          <input type="checkbox" className="check mt-0.5" checked={form.photo && form.ownPhoto} disabled={!form.designOpen || !form.photo} onChange={(e) => setForm({ ...form, ownPhoto: e.target.checked })} />
+          <span>Employees can also upload a photo of their own<span className="hint block">For the back of their own T-shirt, when they choose.</span></span>
+        </label>
+        <label className="flex items-start gap-3">
+          <input type="checkbox" className="check mt-0.5" checked={form.words} disabled={!form.designOpen} onChange={(e) => setForm({ ...form, words: e.target.checked })} />
+          <span>Employees can print a teammate’s words as written<span className="hint block">Where everyone picks teammates, they choose one teammate whose words are printed on the back, signed with that teammate’s first name.</span></span>
         </label>
         {orders > 0 && <Notice tone="accent"><p>{orders} submitted {orders === 1 ? 'order keeps its' : 'orders keep their'} choices. New rules apply when someone submits or changes a shirt.</p></Notice>}
       </div>

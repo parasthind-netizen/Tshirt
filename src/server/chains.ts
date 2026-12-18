@@ -4,6 +4,11 @@ import { questionSchema, type Question } from '@/lib/settings-schema';
 import { log, SYSTEM, type Actor } from './activity';
 import { asJson, db, isUniqueViolation, type Db, type Tx } from './db';
 import { queueEmail } from './email';
+import { rateLimit } from './rate';
+import { refreshChainDesigns, syncTeammateDesigns } from './designs';
+import { photoAnswer, photoOf, wordsOf } from './answers';
+import { editLock } from './edits';
+import { storePhoto } from './photo-file';
 import { AppError } from './errors';
 import { getSetting } from './settings';
 
@@ -144,22 +149,38 @@ async function advance(tx: Tx, chainId: string, actor: Actor) {
   }
 }
 
-export async function submitFeedback(user: { id: string; name: string; employeeId: string }, input: { turnId: string; recipientId: string; answers: Record<string, string> }) {
-  const found = await db.chainTurn.findFirst({ where: { id: input.turnId, authorId: user.employeeId }, select: { chainId: true } });
+/** The answers to a chain's questions, checked against their lengths. With a photo, the words are up to them. */
+function readAnswers(questions: unknown, input: Record<string, string>, photo: string | null = null): Answer[] {
+  const answers: Answer[] = parseQuestions(questions).map((q) => {
+    const value = String(input[q.id] ?? '').normalize('NFC').replace(/\r\n/g, '\n').trim();
+    const length = [...value].length;
+    if (!photo && length < q.minChars) throw new AppError(`“${q.prompt}” needs at least ${q.minChars} characters, or add a photo.`);
+    if (length > q.maxChars) throw new AppError(`“${q.prompt}” can be at most ${q.maxChars} characters.`);
+    return { id: q.id, prompt: q.prompt, role: q.role, value };
+  });
+  return photo ? [...answers, photoAnswer(photo)] : answers;
+}
+
+/** A new photo is kept before anything is written; one that ends up unused is cleared away later. */
+async function newPhoto(photo: Buffer | null | undefined) {
+  if (!photo) return null;
+  const choice = await getSetting('shirtChoice');
+  if (!choice.photo || !choice.designOpen) throw new AppError('The event team has switched photos off. Write your feedback instead.');
+  return (await storePhoto(photo)).id;
+}
+
+export async function submitFeedback(user: { id: string; name: string; employeeId: string }, input: { turnId: string; recipientId: string; answers: Record<string, string>; photo?: Buffer | 'keep' | null }) {
+  const found = await db.chainTurn.findFirst({ where: { id: input.turnId, authorId: user.employeeId }, select: { chainId: true, feedback: { where: { current: true }, select: { answers: true } } } });
   if (!found) throw new AppError('This feedback turn is not yours.');
+  // A turn an admin reopened still has the photo from before, unless it is changed.
+  const photo = input.photo === 'keep' ? photoOf(found.feedback[0]?.answers) : await newPhoto(input.photo);
   return db.$transaction(async (tx) => {
     const chain = await lockChain(tx, found.chainId);
     const turn = chain.turns.find((t) => t.id === input.turnId);
     if (turn?.status === 'SUBMITTED') return { duplicate: true };
     if (!turn || turn.status !== 'OPEN' || chain.status !== 'ACTIVE') throw new AppError('This turn is not open right now. Refresh the page to see the latest status.');
     if (turn.recipientId !== input.recipientId) throw new AppError(`Your assignment changed. You are now giving feedback to ${turn.recipient.fullName}. Refresh before you submit.`);
-    const answers: Answer[] = parseQuestions(chain.questions).map((q) => {
-      const value = String(input.answers[q.id] ?? '').normalize('NFC').replace(/\r\n/g, '\n').trim();
-      const length = [...value].length;
-      if (length < q.minChars) throw new AppError(`“${q.prompt}” needs at least ${q.minChars} characters.`);
-      if (length > q.maxChars) throw new AppError(`“${q.prompt}” can be at most ${q.maxChars} characters.`);
-      return { id: q.id, prompt: q.prompt, role: q.role, value };
-    });
+    const answers = readAnswers(chain.questions, input.answers, photo);
     const revision = (await tx.feedback.count({ where: { turnId: turn.id } })) + 1;
     await tx.feedback.updateMany({ where: { turnId: turn.id, current: true }, data: { current: false } });
     const feedback = await tx.feedback.create({ data: { turnId: turn.id, revision, authorId: turn.authorId, recipientId: turn.recipientId, answers: asJson(answers) } });
@@ -171,6 +192,46 @@ export async function submitFeedback(user: { id: string; name: string; employeeI
     await advance(tx, chain.id, SYSTEM);
     return { duplicate: false };
   });
+}
+
+/**
+ * Changes feedback that was already submitted, without reopening the turn, until its author or the person it is about has
+ * submitted a T-shirt. Where the chain is finished, the designs of the person it is about are made again from it.
+ */
+export async function editFeedback(user: { id: string; name: string; employeeId: string }, input: { turnId: string; answers: Record<string, string>; photo?: Buffer | 'keep' | null }) {
+  const found = await db.chainTurn.findFirst({ where: { id: input.turnId, authorId: user.employeeId }, select: { chainId: true, feedback: { where: { current: true }, select: { answers: true } } } });
+  if (!found) throw new AppError('This feedback is not yours.');
+  const want = input.photo === undefined ? 'keep' : input.photo;
+  const kept = want === 'keep' ? photoOf(found.feedback[0]?.answers) : null;
+  await rateLimit(`edit:${user.employeeId}`, 30, 60, 'You have changed your feedback many times in a short while. Wait a little and try again.');
+  const photo = Buffer.isBuffer(want) ? await newPhoto(want) : kept;
+  const result = await db.$transaction(async (tx) => {
+    const chain = await lockChain(tx, found.chainId);
+    const turn = chain.turns.find((t) => t.id === input.turnId);
+    if (!turn || turn.status !== 'SUBMITTED') throw new AppError('Only feedback you have submitted can be changed here. Refresh the page.');
+    if (chain.status !== 'ACTIVE' && chain.status !== 'COMPLETE') throw new AppError('This feedback chain was cancelled, so its feedback can no longer be changed.');
+    if ([turn.author, turn.recipient].some((p) => p.deletedAt || p.enrolledAt > chain.publishedAt!)) throw new AppError('This feedback no longer counts, because one of you has started over since.');
+    const lock = await editLock(turn.recipient, tx);
+    if (lock) throw new AppError(lock);
+    const answers = readAnswers(chain.questions, input.answers, photo);
+    const current = await tx.feedback.findFirst({ where: { turnId: turn.id, current: true } });
+    if (want === 'keep' && photoOf(current?.answers) !== kept) throw new AppError('This feedback was changed in the meantime. Refresh the page to see it.');
+    if (current && JSON.stringify(current.answers) === JSON.stringify(answers)) return null;
+    const revision = (await tx.feedback.count({ where: { turnId: turn.id } })) + 1;
+    await tx.feedback.updateMany({ where: { turnId: turn.id, current: true }, data: { current: false } });
+    const feedback = await tx.feedback.create({ data: { turnId: turn.id, revision, authorId: turn.authorId, recipientId: turn.recipientId, answers: asJson(answers) } });
+    const actor = { id: user.id, name: user.name };
+    await log(tx, actor, { action: 'feedback.edited', summary: `Changed their feedback for ${turn.recipient.fullName} (revision ${revision})`, employeeId: turn.authorId, entity: ['Feedback', feedback.id] });
+    await log(tx, actor, { action: 'feedback.changed', summary: 'A teammate changed the feedback they wrote about them', employeeId: turn.recipientId, entity: ['Feedback', feedback.id] });
+    const words = JSON.stringify(wordsOf(current?.answers)) !== JSON.stringify(wordsOf(answers));
+    return { recipientId: turn.recipientId, done: chain.status === 'COMPLETE', words };
+  });
+  // Designs are made after the transaction. If the chain is still running, they are made from the new words anyway.
+  if (result?.done) {
+    if (result.words) await refreshChainDesigns(result.recipientId, found.chainId);
+    await syncTeammateDesigns(result.recipientId);
+  }
+  return { changed: !!result };
 }
 
 export async function extendTurn(actor: Actor, turnId: string, deadline: string) {

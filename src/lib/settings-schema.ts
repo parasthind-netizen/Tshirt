@@ -124,8 +124,12 @@ export const settingsSchemas = {
       designOpen: z.boolean().default(true),
       colourOpen: z.boolean().default(true),
       typeOpen: z.boolean().default(true),
-      // Whether employees may print a photo of their own on the back instead of a feedback design.
+      // Whether a photo can be printed on the back: one that a teammate sent with their feedback.
       photo: z.boolean().default(true),
+      // Whether employees may also upload a photo of their own for it.
+      ownPhoto: z.boolean().default(false),
+      // Whether employees may print the words one teammate wrote them, as written. Only where everybody picks teammates.
+      words: z.boolean().default(true),
     })
     .refine((c) => c.designOpen || c.slot, 'Choose a default design before you fix it for everyone.')
     .refine((c) => c.colourOpen || c.colourId, 'Choose a default colour before you fix it for everyone.')

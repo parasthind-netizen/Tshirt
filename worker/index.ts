@@ -6,6 +6,7 @@ import { deliverQueuedEmail } from '@/server/email';
 import { buildNextExport, requeueExports } from '@/server/exports';
 import { notifyWriters } from '@/server/notes';
 import { remindSelections } from '@/server/orders';
+import { sweepPhotos } from '@/server/photo-file';
 import { drawAhead } from '@/server/pictures';
 import { inviteEmployees } from '@/server/roster';
 import { recordGreetings, stopRecording } from '@/server/voice-recorder';
@@ -15,6 +16,7 @@ async function cleanUp() {
   await db.session.deleteMany({ where: { expiresAt: { lt: new Date(now) } } });
   await db.rateEvent.deleteMany({ where: { createdAt: { lt: new Date(now - 86_400_000) } } });
   await db.otpCode.deleteMany({ where: { createdAt: { lt: new Date(now - 7 * 86_400_000) } } });
+  await sweepPhotos();
 }
 
 let stopping = false;

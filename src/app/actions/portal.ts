@@ -1,19 +1,52 @@
 'use server';
-import { submitFeedback } from '@/server/chains';
+import { editFeedback, submitFeedback } from '@/server/chains';
 import { AppError } from '@/server/errors';
-import { sendNote } from '@/server/notes';
+import { editNote, sendNote } from '@/server/notes';
 import { logReveal, submitSelection } from '@/server/orders';
-import { removePhoto, uploadPhoto } from '@/server/photos';
+import { chooseWords, removeExtra, removePhoto, uploadPhoto } from '@/server/photos';
 import { asEmployee, str } from '@/server/session';
 
-export async function sendFeedback(input: { turnId: string; recipientId: string; answers: Record<string, string> }) {
-  return asEmployee((user) => {
-    const answers = Object.fromEntries(Object.entries(input?.answers ?? {}).slice(0, 20).map(([k, v]) => [k, str(v)]));
-    return submitFeedback(user, { turnId: str(input?.turnId), recipientId: str(input?.recipientId), answers });
+/** The photo in a form, read only if it is small enough to be one. */
+async function photoIn(form: FormData) {
+  const file = form.get('file');
+  if (!(file instanceof File) || !file.size) return null;
+  if (file.size > 20 * 1024 * 1024) throw new AppError('Photos can be at most 20 MB. Choose a smaller one.');
+  return Buffer.from(await file.arrayBuffer());
+}
+/** What happens to the photo there is: kept, or taken away when the form says so. */
+const keepOrRemove = (form: FormData) => (form.get('photo') === 'remove' ? null : 'keep' as const);
+const answersIn = (form: FormData) => {
+  const raw = JSON.parse(str(form.get('answers') ?? '{}')) as Record<string, unknown>;
+  return Object.fromEntries(Object.entries(raw ?? {}).slice(0, 20).map(([k, v]) => [k, str(v)]));
+};
+
+/** Feedback in a chain: answers, a photo, or both. */
+export async function sendFeedback(form: FormData) {
+  return asEmployee(async (user) => {
+    if (!(form instanceof FormData)) throw new AppError('That request was not valid.');
+    return submitFeedback(user, { turnId: str(form.get('turnId')), recipientId: str(form.get('recipientId')), answers: answersIn(form), photo: (await photoIn(form)) ?? keepOrRemove(form) });
   });
 }
-export async function writeNote(input: { recipientId: string; text: string }) {
-  return asEmployee((user) => sendNote(user, { recipientId: str(input?.recipientId), text: str(input?.text) }));
+/** Changes feedback that was submitted in a chain. */
+export async function changeFeedback(form: FormData) {
+  return asEmployee(async (user) => {
+    if (!(form instanceof FormData)) throw new AppError('That request was not valid.');
+    return editFeedback(user, { turnId: str(form.get('turnId')), answers: answersIn(form), photo: (await photoIn(form)) ?? keepOrRemove(form) });
+  });
+}
+/** Changes a note sent to a teammate: its words, its photo, or both. */
+export async function changeNote(form: FormData) {
+  return asEmployee(async (user) => {
+    if (!(form instanceof FormData)) throw new AppError('That request was not valid.');
+    return editNote(user, { noteId: str(form.get('noteId')), text: str(form.get('text') ?? ''), photo: (await photoIn(form)) ?? keepOrRemove(form) });
+  });
+}
+/** A note to a teammate: a few lines, a photo, or both. */
+export async function writeNote(form: FormData) {
+  return asEmployee(async (user) => {
+    if (!(form instanceof FormData)) throw new AppError('That request was not valid.');
+    return sendNote(user, { recipientId: str(form.get('recipientId')), text: str(form.get('text') ?? ''), photo: await photoIn(form) });
+  });
 }
 export async function submitShirt(input: { designRevisionId: string; sizeId: string; colourId: string; typeId: string }) {
   return asEmployee((user) => submitSelection(user, { designRevisionId: str(input?.designRevisionId), sizeId: str(input?.sizeId), colourId: str(input?.colourId), typeId: str(input?.typeId) }));
@@ -32,4 +65,11 @@ export async function uploadShirtPhoto(form: FormData) {
 }
 export async function removeShirtPhoto() {
   return asEmployee((user) => removePhoto({ id: user.id, name: user.name }, user.employeeId, 'employee'));
+}
+/** Prints the words one teammate wrote them, as written, as a choice for their T-shirt. */
+export async function printTeammateWords(authorId: string) {
+  return asEmployee((user) => chooseWords(user, str(authorId)));
+}
+export async function removeTeammateWords() {
+  return asEmployee((user) => removeExtra({ id: user.id, name: user.name }, user.employeeId, 'employee', 'words'));
 }

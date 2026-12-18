@@ -7,6 +7,7 @@ import { HEX } from '@/lib/colour';
 import { accentReadable } from '@/lib/theme';
 import type { Settings } from '@/lib/settings-schema';
 import { log } from '@/server/activity';
+import { photoOf, wordsOf } from '@/server/answers';
 import { composeMockup } from '@/server/art/mockup';
 import { saveAdmin } from '@/server/auth';
 import { releaseTeam } from '@/server/chain-start';
@@ -118,7 +119,7 @@ export async function openFeedback(turnId: string) {
     const entries = await db.feedback.findMany({ where: { turnId: str(turnId) }, include: { author: true, recipient: true }, orderBy: { revision: 'desc' } });
     if (!entries.length) throw new AppError('Nothing has been submitted for this turn.');
     await log(db, actor, { action: 'feedback.viewed', summary: `Opened raw feedback for ${entries[0].recipient.fullName}`, employeeId: entries[0].authorId, entity: ['Feedback', entries[0].id] });
-    return entries.map((e) => ({ revision: e.revision, current: e.current, at: e.submittedAt.toISOString(), author: e.author.fullName, recipient: e.recipient.fullName, answers: e.answers as chains.Answer[] }));
+    return entries.map((e) => ({ id: e.id, revision: e.revision, current: e.current, at: e.submittedAt.toISOString(), author: e.author.fullName, recipient: e.recipient.fullName, answers: wordsOf(e.answers).filter((a) => a.value), photo: photoOf(e.answers) ? `/api/feedback-photo/${e.id}` : null }));
   });
 }
 export async function openNotes(employeeId: string) {
@@ -128,7 +129,7 @@ export async function openNotes(employeeId: string) {
     const notes = await notesAbout(person.id, person.enrolledAt);
     if (!notes.length) throw new AppError('Nobody has written about this person yet.');
     await log(db, actor, { action: 'feedback.viewed', summary: `Opened raw feedback about ${person.fullName}`, employeeId: person.id, entity: ['Employee', person.id] });
-    return { about: person.fullName, entries: notes.map((n) => ({ id: n.id, author: n.author.fullName, at: n.submittedAt.toISOString(), text: (n.answers as chains.Answer[]).map((a) => a.value).join('\n\n') })) };
+    return { about: person.fullName, entries: notes.map((n) => ({ id: n.id, author: n.author.fullName, at: n.submittedAt.toISOString(), text: wordsOf(n.answers).map((a) => a.value).filter(Boolean).join('\n\n'), photo: photoOf(n.answers) ? `/api/feedback-photo/${n.id}` : null })) };
   });
 }
 export async function saveMethod(input: Settings['method']) {

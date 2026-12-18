@@ -263,3 +263,45 @@ export function badge(text: Text, box: Box, c: Ink, face: FontName, symbol: Symb
   }
   return { body, height: size, issues };
 }
+
+/**
+ * A teammate's words as they wrote them: a quotation mark, the words as large as they fit with their paragraphs kept,
+ * and who wrote them underneath. Long notes get smaller type, down to what still reads on a shirt.
+ */
+export function letter(text: Text, box: Box, c: Ink, face: FontName): Drawing {
+  const issues: Issue[] = [];
+  const paragraphs = text.headline.split(/\n\s*\n|\n/).map((p) => p.trim()).filter(Boolean);
+  const mark = 230;
+  const markHeight = 120;
+  const signature = text.footer ? 110 : 0;
+  const room = { w: box.w, h: box.h - markHeight - signature - 40 };
+  const leading = 1.28;
+  const gap = 0.55;
+  const layout = (size: number) => {
+    const lines = paragraphs.map((p) => wrap(face, p, size, room.w));
+    const height = lines.reduce((sum, l) => sum + l.lines.length * size * leading, 0) + Math.max(0, lines.length - 1) * size * gap;
+    return { lines, height, broke: lines.some((l) => l.broke) };
+  };
+  let size = 150;
+  let set = layout(size);
+  while (size > 34 && (set.height > room.h || set.broke)) set = layout((size = Math.max(34, size - Math.max(1, size * 0.04))));
+  if (set.height > room.h) issues.push(overflow('text'));
+  const cap = capHeight(face);
+  let body = fill(c.accent, linePath({ font: 'serif', text: '“', size: mark, x: -8, y: 172 }));
+  let y = markHeight + 30 + size * cap;
+  set.lines.forEach((paragraph, i) => {
+    for (const line of paragraph.lines) {
+      body += fill(c.ink, linePath({ font: face, text: line, size, x: 0, y }));
+      y += size * leading;
+    }
+    if (i < set.lines.length - 1) y += size * gap;
+  });
+  y -= size * leading;
+  if (text.footer) {
+    const s = fit('label', text.footer.toUpperCase(), { w: box.w, h: 60 }, 50, 28, 1);
+    y += 64 + s.size * 0.72;
+    body += `<rect x="0" y="${(y - s.size * 0.36 - 6).toFixed(1)}" width="70" height="10" fill="${c.accent}"/>`;
+    body += fill(c.accent, linePath({ font: 'label', text: s.lines[0] ?? '', size: s.size, x: 96, y, tracking: 0.08 }));
+  }
+  return { body, height: y + 10, issues };
+}

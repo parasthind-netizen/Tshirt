@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import type { BrowserContext, Page } from 'playwright-core';
+import sharp from 'sharp';
 
 /** The second way to give feedback, from the switch in the settings to the printed shirt. Needs an empty roster. */
 type Kit = {
@@ -118,7 +119,7 @@ export async function chooseTeammates({ a, person, q, ok, until, mail, inbox, la
     await me.getByRole('button', { name: /Rohan Mehta/ }).click();
     await me.getByLabel('What do you value most about working with Rohan?').fill('Too short');
     await me.getByRole('button', { name: 'Send to Rohan' }).click();
-    await me.getByText('Write at least 20 characters.').waitFor();
+    await me.getByText('Write at least 20 characters, or add a photo.').waitFor();
     await me.locator('#note').fill(WORDS[0]);
     await me.getByRole('button', { name: 'Choose someone else' }).click();
     await me.getByText('Draft not sent yet').waitFor();
@@ -175,12 +176,26 @@ export async function chooseTeammates({ a, person, q, ok, until, mail, inbox, la
     await a.getByRole('heading', { name: 'Feedback', exact: true }).waitFor();
     await shot(a, '53-board');
 
-    await pages.isha.goto('/portal/feedback');
-    await send(pages.isha, 'Nishtha Sharma', WORDS[2]);
+    // Isha sends a photo with her words.
+    const isha = pages.isha;
+    const snapshot = await sharp({ create: { width: 2400, height: 1600, channels: 3, background: '#1f6f8b' } })
+      .composite([{ input: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="1600"><rect x="300" y="900" width="1800" height="500" rx="60" fill="#f2c14e"/><circle cx="700" cy="600" r="220" fill="#fff"/><circle cx="1200" cy="560" r="240" fill="#fff"/><circle cx="1700" cy="600" r="220" fill="#fff"/></svg>') }]).jpeg({ quality: 88 }).toBuffer();
+    await isha.goto('/portal/feedback');
+    await isha.getByRole('button', { name: /Nishtha Sharma/ }).click();
+    await isha.locator('#note').fill(WORDS[2]);
+    const [chooser] = await Promise.all([isha.waitForEvent('filechooser'), isha.getByRole('button', { name: /Add a photo/ }).click()]);
+    await chooser.setFiles({ name: 'team-day.jpg', mimeType: 'image/jpeg', buffer: snapshot });
+    await isha.getByAltText('The photo you are sending').waitFor();
+    await isha.waitForTimeout(600);
+    await shot(isha, '53b-write-with-photo');
+    await isha.getByRole('button', { name: 'Send to Nishtha' }).click();
+    await isha.getByText('Sent to Nishtha.').waitFor();
     const letters = me.getByRole('list', { name: 'Feedback about you' });
     await letters.getByText('Rohan Mehta').waitFor({ timeout: 6000 });
     const read = await letters.innerText();
     ok(['Rohan Mehta', 'Kabir Singh', 'Isha Verma', ...WORDS].every((x) => read.includes(x)) && (await letters.locator('li').count()) === 3, 'with the third, her page shows who wrote and what, by itself');
+    await loaded(me, '#about-you img[alt="A photo Isha Verma sent you"]', 1);
+    ok(true, 'and the photo Isha sent, with her words');
     await me.waitForTimeout(800);
     await shot(me, '54-letters', false);
     await small.page.getByRole('list', { name: 'Feedback about you' }).getByText('Isha Verma').waitFor({ timeout: 6000 });
@@ -189,17 +204,45 @@ export async function chooseTeammates({ a, person, q, ok, until, mail, inbox, la
     await until('the mail that she can read it', () => inbox.some((m) => m.id > start && m.to === mail('nisha') && m.subject === '3 teammates wrote about you'));
     ok(!inbox.some((m) => /Friday evening/.test(m.text)), 'an email tells her so, without the words');
 
+    // Rohan changes his letter. Her open page shows the new words, and her T-shirt is made from them.
+    const changed = 'Rohan here again: you turn every messy week into a plan, and nobody ever feels left behind.';
+    await r.goto('/portal/feedback');
+    await r.getByRole('button', { name: 'Edit your feedback for Nishtha Sharma' }).click();
+    await r.getByLabel('Your feedback for Nishtha Sharma').fill(changed);
+    await r.waitForTimeout(500);
+    await shot(r, '55b-edit-letter-mobile', false);
+    await r.getByRole('button', { name: 'Save changes' }).click();
+    await r.getByText('Your feedback for Nishtha is saved.').waitFor();
+    await letters.getByText(changed).waitFor({ timeout: 6000 });
+    ok(!(await letters.innerText()).includes(WORDS[0]) && (await letters.locator('li').count()) === 3, 'a changed letter takes the place of the old one on her open page, by itself');
+    ok((await q(`SELECT count(*)::int n FROM "Feedback" WHERE "authorId" = 'open-rohan' AND current`))[0].n === 1, 'and it still counts once');
+
     await until('her T-shirt', () => inbox.some((m) => m.id > start && m.to === mail('nisha') && /T-shirt has been released/.test(m.subject)), 60_000);
     ok(asked.length >= 2 && asked.slice(1).every((x) => !/Nishtha|Rohan|Kabir|techsara/i.test(JSON.parse(x).messages[0].content)), 'Claude writes the words, and reads no names');
     await me.locator('main').getByText('Your three designs are ready.').waitFor({ timeout: 6000 });
+    // Rohan's change has her words written again. Choosing waits for those, as a refresh would.
+    await until('her words written again', async () => (await q(`SELECT s.words IS NOT NULL AND bool_and(d."currentRevisionId" = d."approvedRevisionId") AS done FROM "DesignSet" s JOIN "Design" d ON d."setId" = s.id WHERE s."employeeId" = 'open-nisha' GROUP BY s.words`))[0]?.done, 60_000);
     await me.goto('/portal/designs');
-    await loaded(me, '[role=radio] img', 6);
+    await loaded(me, '[role=radio] img', 8);
+    ok(await me.getByRole('radio', { name: 'Photo from Isha' }).isVisible(), 'the photo Isha sent is a fourth choice for her T-shirt');
     await me.waitForTimeout(2500);
     await shot(me, '56-designs');
     await small.page.goto('/portal/designs');
-    await loaded(small.page, '[role=radio] img', 6);
+    await loaded(small.page, '[role=radio] img', 8);
     await small.page.waitForTimeout(1500);
     await shot(small.page, '57-designs-mobile', false);
+    // She puts Rohan's words, as he wrote them, on a design of their own.
+    await me.getByRole('button', { name: /A teammate’s words/ }).click();
+    const whose = me.getByRole('dialog');
+    await whose.getByRole('radio', { name: /^Rohan Mehta/ }).click();
+    await shot(me, '57b-choose-words', false);
+    await whose.getByRole('button', { name: 'Put on my T-shirt' }).click();
+    await me.getByRole('radio', { name: 'Words from Rohan' }).waitFor({ timeout: 30_000 });
+    await loaded(me, '[role=radio] img', 10);
+    ok((await me.getByRole('radio', { name: 'Words from Rohan' }).getAttribute('aria-checked')) === 'true', 'a teammate’s words, as written, become a choice of their own');
+    ok(JSON.stringify(await q(`SELECT r.spec->'text' t FROM "Design" d JOIN "DesignRevision" r ON r.id = d."currentRevisionId" JOIN "DesignSet" s ON s.id = d."setId" WHERE s."employeeId" = 'open-nisha' AND d.slot = 99`)).includes('Rohan here again'), 'printed exactly as Rohan last wrote them');
+    await me.waitForTimeout(2500);
+    await shot(me, '57c-words-on-shirt');
     await me.getByRole('radio', { name: 'Design 1' }).click();
     await me.getByLabel('Size', { exact: true }).selectOption({ label: 'M' });
     await me.getByLabel('Colour', { exact: true }).selectOption({ label: 'White' });

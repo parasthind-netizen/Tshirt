@@ -1,7 +1,11 @@
 import { eventPhase, formatWhen } from '@/lib/dates';
 import { log } from './activity';
+import { rateLimit } from './rate';
 import type { Answer } from './chains';
 import { asJson, db, isUniqueViolation, Prisma, type Db } from './db';
+import { photoAnswer, photoOf, wordsOf } from './answers';
+import { editLocks } from './edits';
+import { storePhoto } from './photo-file';
 import { firstName, queueEmail } from './email';
 import { AppError } from './errors';
 import { getSetting } from './settings';
@@ -117,7 +121,7 @@ const closedReason = (rules: NoteRules) =>
   rules.when === 'before' ? `Writing opens ${formatWhen(rules.startsAt, rules.timezone)}.` : rules.when === 'after' ? 'The event has ended, so no more feedback can be sent.' : null;
 
 const NOBODY = 'A former teammate';
-const textOf = (answers: unknown) => (answers as Answer[]).map((a) => a.value).filter(Boolean).join('\n\n');
+const textOf = (answers: unknown) => wordsOf(answers).map((a) => a.value).filter(Boolean).join('\n\n');
 
 /** What one person may see. Names and words about them stay out of it until enough teammates have written. */
 export async function noteState(employeeId: string, teamId: string) {
@@ -128,17 +132,21 @@ export async function noteState(employeeId: string, teamId: string) {
   if (!me) return null;
   const full = await db.feedback.findMany({
     where: { id: { in: [...me.wrote, ...(me.readable ? me.heard : [])].map((n) => n.id) } }, orderBy: { submittedAt: 'asc' },
-    select: { id: true, authorId: true, recipientId: true, answers: true, submittedAt: true, author: { select: { fullName: true, deletedAt: true } }, recipient: { select: { fullName: true, deletedAt: true } } },
+    select: { id: true, authorId: true, recipientId: true, answers: true, submittedAt: true, revision: true, author: { select: { fullName: true, deletedAt: true } }, recipient: { select: { fullName: true, deletedAt: true } } },
   });
-  const letter = (who: 'author' | 'recipient') => (f: (typeof full)[number]) => ({ id: f.id, personId: who === 'author' ? f.authorId : f.recipientId, name: f[who].deletedAt ? NOBODY : f[who].fullName, text: textOf(f.answers), at: f.submittedAt });
+  const letter = (who: 'author' | 'recipient') => (f: (typeof full)[number]) => ({ id: f.id, personId: who === 'author' ? f.authorId : f.recipientId, name: f[who].deletedAt ? NOBODY : f[who].fullName, text: textOf(f.answers), photo: !!photoOf(f.answers), at: f.submittedAt, edited: f.revision > 1 });
+  const mine = full.filter((f) => f.authorId === employeeId);
+  const locks = await editLocks(mine.map((f) => ({ id: f.recipientId, fullName: f.recipient.fullName })));
+  const closed = closedReason(rules);
   const first = (c: Count) => firstName(c.person.fullName);
   return {
-    team: team.name, prompt: rules.prompt, closed: closedReason(rules), over: rules.over, size: team.employees.length,
+    team: team.name, prompt: rules.prompt, closed, over: rules.over, size: team.employees.length,
     // When the last one that was needed was sent, and arrived.
     wroteAt: me.toWrite ? null : me.wrote[Math.max(0, me.need - 1)]?.submittedAt ?? null, heardAt: me.readable ? (me.heard[me.need - 1] ?? me.heard.at(-1))!.submittedAt : null,
     need: me.need, wrote: me.wrote.length, heard: me.heard.length, toWrite: me.toWrite, toHear: me.toHear, readable: me.readable, ready: me.ready,
     mates: pickOrder(counts, employeeId).map((c) => ({ id: c.person.id, name: c.person.fullName, first: first(c), registered: !!c.person.registeredAt, needs: c.toHear })),
-    sent: full.filter((f) => f.authorId === employeeId).map(letter('recipient')),
+    // Each with the reason it can no longer be changed, if there is one.
+    sent: mine.map((f) => ({ ...letter('recipient')(f), locked: f.recipient.deletedAt ? 'They are no longer on the team.' : (locks.get(f.recipientId) ?? null) })),
     about: me.readable ? full.filter((f) => f.recipientId === employeeId).map(letter('author')) : null,
   };
 }
@@ -146,12 +154,27 @@ export type NoteState = NonNullable<Awaited<ReturnType<typeof noteState>>>;
 
 export const fillPrompt = (prompt: string, name: string) => prompt.replace(/\{\{\s*first_name\s*\}\}/g, firstName(name));
 
-export async function sendNote(user: { id: string; name: string; employeeId: string }, input: { recipientId: string; text: string }) {
-  const text = input.text.normalize('NFC').replace(/\r\n/g, '\n').trim();
+/** A few lines, a photo, or both. With a photo the words may be as short as a caption. */
+function noteText(raw: string, photo: boolean) {
+  const text = raw.normalize('NFC').replace(/\r\n/g, '\n').trim();
   const length = [...text].length;
-  if (length < NOTE_MIN) throw new AppError(`Write at least ${NOTE_MIN} characters.`);
+  if (!photo && length < NOTE_MIN) throw new AppError(length ? `Write at least ${NOTE_MIN} characters, or add a photo.` : 'Write a few lines, or add a photo.');
   if (length > NOTE_MAX) throw new AppError(`Keep it under ${NOTE_MAX} characters.`);
+  return text;
+}
+
+/** Photos are on offer as long as the event team prints them. */
+async function photosAllowed() {
+  const choice = await getSetting('shirtChoice');
+  if (!choice.photo || !choice.designOpen) throw new AppError('The event team has switched photos off. Write a few lines instead.');
+}
+
+export async function sendNote(user: { id: string; name: string; employeeId: string }, input: { recipientId: string; text: string; photo?: Buffer | null }) {
+  const text = noteText(input.text, !!input.photo);
   if (input.recipientId === user.employeeId) throw new AppError('Choose a teammate. You cannot write to yourself.');
+  if (input.photo) await photosAllowed();
+  // Kept before anything is written. A photo that is not used in the end is cleared away later.
+  const photo = input.photo ? await storePhoto(input.photo) : null;
   try {
     return await db.$transaction(async (tx) => {
       const rules = await noteRules(new Date(), tx);
@@ -165,18 +188,66 @@ export async function sendNote(user: { id: string; name: string; employeeId: str
       const before = await tx.feedback.findFirst({ where: { turnId: null, current: true, authorId: me.id, recipientId: them.id } });
       if (before && stands(before, me, them)) return { duplicate: true };
       if (before) await tx.feedback.update({ where: { id: before.id }, data: { current: false } });
-      const answers: Answer[] = [{ id: 'note', prompt: fillPrompt(rules.prompt, them.fullName), role: 'example', value: text }];
+      const answers: Answer[] = [{ id: 'note', prompt: fillPrompt(rules.prompt, them.fullName), role: 'example', value: text }, ...(photo ? [photoAnswer(photo.id)] : [])];
       const note = await tx.feedback.create({ data: { authorId: me.id, recipientId: them.id, revision: (before?.revision ?? 0) + 1, answers: asJson(answers) } });
       const actor = { id: user.id, name: user.name };
-      await log(tx, actor, { action: 'feedback.submitted', summary: `Submitted feedback for ${them.fullName}`, employeeId: me.id, entity: ['Feedback', note.id] });
+      await log(tx, actor, { action: 'feedback.submitted', summary: `Submitted feedback${photo ? ' with a photo' : ''} for ${them.fullName}`, employeeId: me.id, entity: ['Feedback', note.id] });
       await log(tx, actor, { action: 'feedback.received', summary: 'A teammate submitted feedback about them', employeeId: them.id, entity: ['Feedback', note.id] });
       return { duplicate: false };
+    }).then(async (sent) => {
+      // A photo sent after their designs were made joins them at once.
+      if (photo && !sent.duplicate) await photoDesigns(input.recipientId);
+      return sent;
     });
   } catch (error) {
     if (isUniqueViolation(error)) return { duplicate: true };
     throw error;
   }
 }
+
+/**
+ * Changes a note that was sent, its words, its photo or both, until the person it is about submits their T-shirt for
+ * printing. The note keeps its place, and the designs of the person it is about are made again if they have any.
+ * `photo` is a new picture, 'keep' for the one there is, or null to take it away.
+ */
+export async function editNote(user: { id: string; name: string; employeeId: string }, input: { noteId: string; text: string; photo?: Buffer | 'keep' | null }) {
+  const want = input.photo === undefined ? 'keep' : input.photo;
+  const found = await db.feedback.findFirst({ where: { id: input.noteId, authorId: user.employeeId, turnId: null }, select: { recipientId: true, answers: true } });
+  if (!found) throw new AppError('This feedback is not yours.');
+  const kept = want === 'keep' ? photoOf(found.answers) : null;
+  const text = noteText(input.text, !!(kept || Buffer.isBuffer(want)));
+  await rateLimit(`edit:${user.employeeId}`, 30, 60, 'You have changed your feedback many times in a short while. Wait a little and try again.');
+  if (Buffer.isBuffer(want)) await photosAllowed();
+  const photo = Buffer.isBuffer(want) ? (await storePhoto(want)).id : kept;
+  const result = await db.$transaction(async (tx) => {
+    const rules = await noteRules(new Date(), tx);
+    if (!rules.open) throw new AppError('Feedback is given in a chain now. Refresh the page to see whose turn it is.');
+    if (rules.when === 'after') throw new AppError(closedReason(rules)!);
+    await tx.$queryRaw`SELECT id FROM "Employee" WHERE id IN (${Prisma.join([user.employeeId, found.recipientId])}) ORDER BY id FOR UPDATE`;
+    const note = await tx.feedback.findUniqueOrThrow({ where: { id: input.noteId }, include: { author: true, recipient: true } });
+    if (!note.current || (want === 'keep' && photoOf(note.answers) !== kept)) throw new AppError('This feedback was changed in the meantime. Refresh the page to see it.');
+    if (note.recipient.deletedAt || !stands(note, note.author, note.recipient)) throw new AppError('This feedback no longer counts, because one of you has started over since.');
+    const lock = (await editLocks([note.recipient], tx)).get(note.recipientId);
+    if (lock) throw new AppError(lock);
+    if (text === textOf(note.answers) && photo === photoOf(note.answers)) return { changed: false };
+    const [before] = wordsOf(note.answers);
+    await tx.feedback.update({ where: { id: note.id }, data: { current: false } });
+    // The changed note keeps its place among the others: the time it was first sent.
+    const answers = [{ ...before, value: text }, ...(photo ? [photoAnswer(photo)] : [])];
+    const changed = await tx.feedback.create({ data: { authorId: note.authorId, recipientId: note.recipientId, revision: note.revision + 1, submittedAt: note.submittedAt, answers: asJson(answers) } });
+    // Their T-shirt words are written again from what is there now, if the words changed.
+    if (text !== textOf(note.answers)) await tx.designSet.updateMany({ where: { employeeId: note.recipientId, feedbackId: null, employee: { order: null } }, data: { words: Prisma.DbNull } });
+    const actor = { id: user.id, name: user.name };
+    await log(tx, actor, { action: 'feedback.edited', summary: `Changed their feedback for ${note.recipient.fullName}`, employeeId: note.authorId, entity: ['Feedback', changed.id] });
+    await log(tx, actor, { action: 'feedback.changed', summary: 'A teammate changed the feedback they wrote about them', employeeId: note.recipientId, entity: ['Feedback', changed.id] });
+    return { changed: true };
+  });
+  if (result.changed) await photoDesigns(found.recipientId);
+  return result;
+}
+
+/** Loaded when needed: the designs module itself reads notes. */
+const photoDesigns = async (recipientId: string) => (await import('./designs')).syncTeammateDesigns(recipientId);
 
 /** Whether someone who has just registered is asked to write at once. Then that email is their welcome. */
 export async function writesNow(client: Db, employeeId: string) {

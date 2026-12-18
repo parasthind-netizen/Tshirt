@@ -8,6 +8,7 @@ import { env } from './env';
 import { AppError } from './errors';
 import { writesNow } from './notes';
 import { getSetting } from './settings';
+import { rateLimit } from './rate';
 import { hashSetupCode, setupCodeHash } from './setup-code';
 import { claimTeam, employeeSnapshot } from './teams';
 
@@ -19,15 +20,7 @@ const RESEND_SECONDS = 45;
 export const normalizeEmail = (value: string) => value.trim().toLowerCase();
 const emailInput = z.email('Enter a valid email address').transform(normalizeEmail);
 
-/** Sliding-window limit. Returns silently when allowed and throws a readable error when not. */
-export async function rateLimit(key: string, max: number, windowMinutes: number, message = 'Too many attempts. Wait a few minutes and try again.') {
-  const since = new Date(Date.now() - windowMinutes * 60_000);
-  await db.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'rate:' + key}))`;
-    if ((await tx.rateEvent.count({ where: { key, createdAt: { gt: since } } })) >= max) throw new AppError(message);
-    await tx.rateEvent.create({ data: { key } });
-  });
-}
+export { rateLimit } from './rate';
 
 // Everyone in the office shares one public address, so IP limits are generous and per-email limits do the real work.
 /** A whole office shares one address, and registering takes three or four requests. Guessing is stopped by the limits per code and per email. */

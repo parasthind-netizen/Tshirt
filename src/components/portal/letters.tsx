@@ -43,7 +43,7 @@ export function SealedLetters({ arrived, need }: { arrived: number; need: number
   );
 }
 
-export type Letter = { id: string; name: string; text: string; when: string };
+export type Letter = { id: string; name: string; text: string; when: string; photo?: string | null };
 
 export function OpenLetters({ letters, label }: { letters: Letter[]; label: string }) {
   return (
@@ -51,7 +51,9 @@ export function OpenLetters({ letters, label }: { letters: Letter[]; label: stri
       {letters.map((l) => (
         <li key={l.id} className="letter-open mb-5 break-inside-avoid rounded-[22px] p-6 sm:p-7">
           <p className="flex items-center gap-3.5"><Avatar name={l.name} lit={false} className="size-11 text-[0.95rem]" /><span className="min-w-0"><span className="block text-[1.1rem] font-extrabold leading-tight">{l.name}</span><span className="block text-[0.9rem] opacity-75">{l.when}</span></span></p>
-          <p className="mt-4 whitespace-pre-wrap break-words text-[1.075rem] font-medium leading-relaxed">{l.text}</p>
+          {l.text && <p className="mt-4 whitespace-pre-wrap break-words text-[1.075rem] font-medium leading-relaxed">{l.text}</p>}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {l.photo && <img src={l.photo} alt={`A photo ${l.name} sent you`} loading="lazy" className="mt-4 w-full rounded-2xl object-cover shadow-[0_12px_30px_-18px_rgb(0_0_0/0.6)]" />}
         </li>
       ))}
     </ol>

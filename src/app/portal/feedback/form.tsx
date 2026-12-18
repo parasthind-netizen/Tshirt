@@ -1,15 +1,25 @@
 'use client';
 import { useDeferredValue, useState } from 'react';
-import { sendFeedback } from '@/app/actions/portal';
+import { changeFeedback, sendFeedback } from '@/app/actions/portal';
+import { PhotoField } from '@/components/portal/photo-field';
 import { ShirtSlot } from '@/components/shirt/stage-host';
 import { Dialog } from '@/components/ui/dialog';
 import { useAction } from '@/components/ui/use-action';
 import type { Question } from '@/lib/settings-schema';
 
-type Props = { turnId: string; recipientId: string; recipient: string; questions: Question[]; initial: Record<string, string> };
+type Props = {
+  turnId: string; recipientId: string; recipient: string; questions: Question[]; initial: Record<string, string>;
+  /** Changing feedback that was submitted already. `onDone` leaves the form. */
+  editing?: boolean; onDone?: () => void;
+  /** Whether a photo can be sent instead of, or with, the answers, and the address of the one sent before. */
+  photos?: boolean; photo?: string | null;
+};
 
-export function FeedbackForm({ turnId, recipientId, recipient, questions, initial }: Props) {
+export function FeedbackForm({ turnId, recipientId, recipient, questions, initial, editing = false, onDone, photos = false, photo = null }: Props) {
   const [answers, setAnswers] = useState(initial);
+  const [file, setFile] = useState<File | null>(null);
+  const [removed, setRemoved] = useState(false);
+  const hasPhoto = !!file || (!!photo && !removed);
   const [tried, setTried] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const { act, pending } = useAction();
@@ -18,7 +28,17 @@ export function FeedbackForm({ turnId, recipientId, recipient, questions, initia
   const lead = questions.find((q) => q.role === 'headline') ?? questions.find((q) => q.role === 'strength') ?? questions[0];
   const line = useDeferredValue([...(answers[lead.id] ?? '')].slice(0, 90).join(''));
   const size = (id: string) => [...(answers[id] ?? '').trim()].length;
-  const problem = (q: Question) => (size(q.id) < q.minChars ? `Write at least ${q.minChars} characters.` : size(q.id) > q.maxChars ? `Shorten this by ${size(q.id) - q.maxChars}.` : null);
+  // With a photo, the answers are up to them.
+  const problem = (q: Question) => (!hasPhoto && size(q.id) < q.minChars ? `Write at least ${q.minChars} characters${photos ? ', or add a photo' : ''}.` : size(q.id) > q.maxChars ? `Shorten this by ${size(q.id) - q.maxChars}.` : null);
+  const form = () => {
+    const data = new FormData();
+    data.set('turnId', turnId);
+    data.set('recipientId', recipientId);
+    data.set('answers', JSON.stringify(answers));
+    if (file) data.set('file', file);
+    else if (removed) data.set('photo', 'remove');
+    return data;
+  };
   const review = () => {
     setTried(true);
     const wrong = questions.find(problem);
@@ -45,6 +65,12 @@ export function FeedbackForm({ turnId, recipientId, recipient, questions, initia
             </div>
           );
         })}
+        {(photos || photo) && (
+          <div>
+            <p className="label !text-[1.125rem]">{hasPhoto ? 'Your photo' : 'Or send a photo instead, or as well'}</p>
+            <PhotoField file={file} onFile={setFile} existing={photo} removed={removed} onRemove={() => setRemoved(true)} hint={`With a photo, the answers above are up to you. It can be printed on ${first}’s T-shirt, if ${first} chooses it.`} />
+          </div>
+        )}
       </div>
       <div className="lg:row-span-2">
         <div className="lg:sticky lg:top-24">
@@ -53,19 +79,26 @@ export function FeedbackForm({ turnId, recipientId, recipient, questions, initia
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-4">
-        <button className="btn btn-primary btn-hero" disabled={pending}>Review and submit</button>
+        <button className="btn btn-primary btn-hero" disabled={pending}>{editing ? 'Review changes' : 'Review and submit'}</button>
+        {editing && <button type="button" className="btn btn-quiet btn-hero" onClick={onDone}>Cancel</button>}
         <p className="hint">Parts of this may be printed on {first}’s T-shirt.</p>
       </div>
-      <Dialog open={confirm} onClose={() => setConfirm(false)} title="Ready to submit?" footer={
+      <Dialog open={confirm} onClose={() => setConfirm(false)} title={editing ? 'Save your changes?' : 'Ready to submit?'} footer={
         <>
           <button type="button" className="btn btn-quiet" onClick={() => setConfirm(false)}>Keep editing</button>
           <button type="button" className="btn btn-primary" disabled={pending} onClick={async () => {
-            if (await act(() => sendFeedback({ turnId, recipientId, answers }), { success: 'Feedback submitted. Thank you.' })) setConfirm(false);
-          }}>{pending ? 'Submitting…' : 'Submit feedback'}</button>
+            const done = editing
+              ? await act(() => changeFeedback(form()), { success: 'Your changes are saved.' })
+              : await act(() => sendFeedback(form()), { success: 'Feedback submitted. Thank you.' });
+            if (!done) return;
+            setConfirm(false);
+            onDone?.();
+          }}>{pending ? 'Saving…' : editing ? 'Save changes' : 'Submit feedback'}</button>
         </>
       }>
-        <p className="mb-4 text-muted">Your feedback for {recipient} can’t be edited after you submit.</p>
-        <dl className="space-y-4">{questions.map((q) => <div key={q.id}><dt className="hint">{q.prompt}</dt><dd className="whitespace-pre-wrap">{answers[q.id]}</dd></div>)}</dl>
+        <p className="mb-4 text-muted">You can still change it {editing ? 'again ' : 'afterwards, '}until {first} submits a T-shirt for printing.</p>
+        <dl className="space-y-4">{questions.filter((q) => answers[q.id]?.trim()).map((q) => <div key={q.id}><dt className="hint">{q.prompt}</dt><dd className="whitespace-pre-wrap">{answers[q.id]}</dd></div>)}</dl>
+        {hasPhoto && <p className="mt-4 font-semibold">With a photo.</p>}
       </Dialog>
     </form>
   );

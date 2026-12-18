@@ -1,7 +1,9 @@
 'use server';
 import { submitFeedback } from '@/server/chains';
+import { AppError } from '@/server/errors';
 import { sendNote } from '@/server/notes';
 import { logReveal, submitSelection } from '@/server/orders';
+import { removePhoto, uploadPhoto } from '@/server/photos';
 import { asEmployee, str } from '@/server/session';
 
 export async function sendFeedback(input: { turnId: string; recipientId: string; answers: Record<string, string> }) {
@@ -18,4 +20,16 @@ export async function submitShirt(input: { designRevisionId: string; sizeId: str
 }
 export async function recordReveal(mode: '3d' | 'static') {
   return asEmployee((user) => logReveal(user, mode === '3d' ? '3d' : 'static'));
+}
+
+/** A photo of their own for the back of the shirt. */
+export async function uploadShirtPhoto(form: FormData) {
+  return asEmployee(async (user) => {
+    const file = form instanceof FormData ? form.get('file') : null;
+    if (!(file instanceof File)) throw new AppError('Choose a photo to upload.');
+    return uploadPhoto(user, Buffer.from(await file.arrayBuffer()));
+  });
+}
+export async function removeShirtPhoto() {
+  return asEmployee((user) => removePhoto({ id: user.id, name: user.name }, user.employeeId, 'employee'));
 }

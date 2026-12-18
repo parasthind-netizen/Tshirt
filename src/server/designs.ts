@@ -1,5 +1,5 @@
 import { frontSpec, specFromTemplate } from '@/lib/design-defaults';
-import { LAYOUTS, designSpecSchema, type DesignSpec, type Issue } from '@/lib/design-spec';
+import { LAYOUTS, PHOTO_SLOT, designName, designSpecSchema, type DesignSpec, type Issue } from '@/lib/design-spec';
 import { log, SYSTEM, type Actor } from './activity';
 import { renderDesign, type RenderContext } from './art/render';
 import type { Answer } from './chains';
@@ -15,6 +15,8 @@ import type { SymbolName } from '@/lib/symbols';
 
 export const parseIssues = (value: unknown) => (value ?? []) as Issue[];
 const hasErrors = (value: unknown) => parseIssues(value).some((i) => i.level === 'error');
+/** The three designs made from feedback, without a photo the employee added. */
+export const fromFeedback = <T extends { slot: number }>(designs: T[]) => designs.filter((d) => d.slot !== PHOTO_SLOT);
 
 /** What one design is filled with. */
 type Fill = { answers: Pick<Answer, 'role' | 'value'>[]; symbol: SymbolName | null };
@@ -35,7 +37,7 @@ export async function renderContext(): Promise<RenderContext> {
 }
 
 /** Render and freeze a spec as immutable files. Happens before the database transaction that records it. */
-async function freeze(spec: DesignSpec) {
+export async function freeze(spec: DesignSpec) {
   const art = await renderDesign(spec, await renderContext());
   const save = (svg: string) => saveAsset({ kind: 'ART_SVG', body: Buffer.from(svg), mime: 'image/svg+xml', ext: 'svg' });
   const [frontDark, frontLight, backDark, backLight] = await Promise.all([save(art.frontDark), save(art.frontLight), save(art.backDark), save(art.backLight)]);
@@ -43,7 +45,7 @@ async function freeze(spec: DesignSpec) {
 }
 type Frozen = Awaited<ReturnType<typeof freeze>>;
 
-async function addRevision(tx: Tx, designId: string, frozen: Frozen, actor: Actor, note: string | null) {
+export async function addRevision(tx: Tx, designId: string, frozen: Frozen, actor: Actor, note: string | null) {
   await tx.$queryRaw`SELECT id FROM "Design" WHERE id = ${designId} FOR UPDATE`;
   const last = await tx.designRevision.findFirst({ where: { designId }, orderBy: { number: 'desc' } });
   const revision = await tx.designRevision.create({ data: { designId, number: (last?.number ?? 0) + 1, ...frozen, note, createdByName: actor.name } });
@@ -84,7 +86,7 @@ export async function generateDesigns(chainId: string) {
       const set = now
         ? await tx.designSet.update({ where: { id: now.id }, data: { chainId, feedbackId: entry.id, feedbackChanged: false }, include: { designs: true } })
         : await tx.designSet.create({ data: { employeeId: entry.recipientId, chainId, feedbackId: entry.id, designs: { create: [1, 2, 3].map((slot) => ({ slot })) } }, include: { designs: true } });
-      for (const design of set.designs) await addRevision(tx, design.id, frozen[design.slot - 1], SYSTEM, now ? 'Updated feedback' : 'Generated from feedback');
+      for (const design of fromFeedback(set.designs)) await addRevision(tx, design.id, frozen[design.slot - 1], SYSTEM, now ? 'Updated feedback' : 'Generated from feedback');
       await log(tx, SYSTEM, { action: 'design.created', summary: 'Created three design drafts from the feedback they received', employeeId: entry.recipientId, entity: ['DesignSet', set.id] });
     });
   }
@@ -154,7 +156,7 @@ async function replaceWords(actor: Actor, setId: string, words: Words) {
   const set = await db.designSet.findUniqueOrThrow({ where: { id: setId }, include: { employee: { include: { team: true } }, designs: true } });
   const frozen = await Promise.all((await draftSpecs(fromWords(words), set.employee.fullName, set.employee.team?.name ?? '')).map(freeze));
   await db.$transaction(async (tx) => {
-    for (const design of set.designs) await addRevision(tx, design.id, frozen[design.slot - 1], actor, words.by === 'claude' ? 'New words by Claude' : 'New built-in words');
+    for (const design of fromFeedback(set.designs)) await addRevision(tx, design.id, frozen[design.slot - 1], actor, words.by === 'claude' ? 'New words by Claude' : 'New built-in words');
     await tx.designSet.update({ where: { id: setId }, data: { words: asJson(words) } });
     await log(tx, actor, { action: 'design.regenerated', summary: 'Made all three designs again from their feedback', employeeId: set.employeeId, entity: ['DesignSet', setId] });
   });
@@ -203,7 +205,7 @@ export async function regenerateSet(actor: Actor, setId: string, keepWords = fal
     ?? await db.feedback.findUniqueOrThrow({ where: { id: feedbackId } });
   const frozen = await Promise.all((await draftSpecs(fromAnswers(feedback.answers as Answer[]), set.employee.fullName, chain.team.name)).map(freeze));
   await db.$transaction(async (tx) => {
-    for (const design of set.designs) await addRevision(tx, design.id, frozen[design.slot - 1], actor, 'Regenerated from feedback');
+    for (const design of fromFeedback(set.designs)) await addRevision(tx, design.id, frozen[design.slot - 1], actor, 'Regenerated from feedback');
     await tx.designSet.update({ where: { id: setId }, data: { feedbackId: feedback.id, feedbackChanged: false } });
     await log(tx, actor, { action: 'design.regenerated', summary: 'Regenerated all three drafts from feedback', employeeId: set.employeeId, entity: ['DesignSet', setId] });
   });
@@ -235,10 +237,10 @@ export async function approvalImpact(setId: string) {
     where: { id: setId }, include: { designs: { include: { currentRevision: true, approvedRevision: true }, orderBy: { slot: 'asc' } }, employee: { include: { order: { include: { revisions: { orderBy: { number: 'desc' }, take: 1, include: { designRevision: true } } } } } } },
   });
   const changed = set.designs.filter((d) => d.approvedRevisionId && d.approvedRevisionId !== d.currentRevisionId);
-  const notes = changed.map((d) => `Design ${d.slot}: revision ${d.currentRevision!.number} replaces approved revision ${d.approvedRevision!.number}.`);
+  const notes = changed.map((d) => `${designName(d.slot)}: revision ${d.currentRevision!.number} replaces approved revision ${d.approvedRevision!.number}.`);
   const order = set.employee.order;
   if (order && changed.length) {
-    notes.push(`Order ${order.reference} keeps the artwork it was submitted with (design ${order.revisions[0].designSlot}, revision ${order.revisions[0].designRevision.number}). Reopen the selection if it should use the new version.`);
+    notes.push(`Order ${order.reference} keeps the artwork it was submitted with (${designName(order.revisions[0].designSlot).toLowerCase()}, revision ${order.revisions[0].designRevision.number}). Reopen the selection if it should use the new version.`);
   }
   return notes;
 }
@@ -248,14 +250,17 @@ export async function approveSet(actor: Actor, setId: string, seenRevisionIds: s
     await tx.$queryRaw`SELECT id FROM "DesignSet" WHERE id = ${setId} FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM "Design" WHERE "setId" = ${setId} ORDER BY id FOR UPDATE`;
     const set = await tx.designSet.findUniqueOrThrow({ where: { id: setId }, include: { designs: { include: { currentRevision: true, approvedRevision: true }, orderBy: { slot: 'asc' } } } });
-    if (set.designs.length !== 3) throw new AppError('A set needs exactly three designs.');
-    for (const d of set.designs) {
+    const made = fromFeedback(set.designs);
+    if (made.length !== 3) throw new AppError('A set needs exactly three designs.');
+    for (const d of made) {
       if (!d.currentRevisionId || !seenRevisionIds.includes(d.currentRevisionId)) throw new AppError('A design changed while you were reviewing. Refresh and check it again.');
       if (hasErrors(d.currentRevision!.issues)) throw new AppError(`Design ${d.slot} has a print problem. Fix it before approving.`);
     }
-    for (const d of set.designs) if (d.approvedRevisionId !== d.currentRevisionId) await tx.design.update({ where: { id: d.id }, data: { approvedRevisionId: d.currentRevisionId } });
+    // A photo of their own goes along when it is on offer, was seen and can be printed. It never holds back the other three.
+    const photo = set.designs.filter((d) => d.slot === PHOTO_SLOT && d.approvedRevisionId && d.currentRevisionId && seenRevisionIds.includes(d.currentRevisionId) && !hasErrors(d.currentRevision!.issues));
+    for (const d of [...made, ...photo]) if (d.approvedRevisionId !== d.currentRevisionId) await tx.design.update({ where: { id: d.id }, data: { approvedRevisionId: d.currentRevisionId } });
     await tx.designSet.update({ where: { id: setId }, data: { status: set.status === 'RELEASED' ? 'RELEASED' : 'APPROVED', approvedAt: new Date() } });
-    const versions = (pick: 'approvedRevision' | 'currentRevision') => Object.fromEntries(set.designs.map((d) => [`design ${d.slot}`, d[pick] ? `revision ${d[pick].number}` : null]));
+    const versions = (pick: 'approvedRevision' | 'currentRevision') => Object.fromEntries(set.designs.map((d) => [designName(d.slot).toLowerCase(), d[pick] ? `revision ${d[pick].number}` : null]));
     await log(tx, actor, { action: 'design.approved', summary: 'Approved the set of three designs', employeeId: set.employeeId, entity: ['DesignSet', setId], before: versions('approvedRevision'), after: versions('currentRevision') });
   });
 }
@@ -321,11 +326,12 @@ export async function releaseAutomatically() {
   const waiting = await db.designSet.findMany({ where: { status: { not: 'RELEASED' } }, include: { designs: { include: { currentRevision: { select: { id: true, issues: true } } } } } });
   let released = 0;
   for (const set of waiting) {
-    if (set.designs.length !== 3 || set.designs.some((d) => !d.currentRevision || hasErrors(d.currentRevision.issues))) continue;
+    const made = fromFeedback(set.designs);
+    if (made.length !== 3 || made.some((d) => !d.currentRevision || hasErrors(d.currentRevision.issues))) continue;
     try {
       // Ready to look at before anybody is told. If that fails, the website draws them when they are opened.
       await drawFirstLook(set.id).catch((error) => console.error(`[worker] pictures for set ${set.id} failed`, error));
-      if (set.status === 'DRAFT') await approveSet(SYSTEM, set.id, set.designs.map((d) => d.currentRevision!.id));
+      if (set.status === 'DRAFT') await approveSet(SYSTEM, set.id, made.map((d) => d.currentRevision!.id));
       released += await releaseSets(SYSTEM, [set.id]);
     } catch (error) {
       // Usually someone is editing it right now. Either way the next round picks it up, and the others go on.

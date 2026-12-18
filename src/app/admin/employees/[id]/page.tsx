@@ -6,9 +6,11 @@ import { EmployeeEditor } from '@/components/admin/employee-editor';
 import { PeopleActions } from '@/components/admin/people-actions';
 import { RawFeedback, RawNotes } from '@/components/admin/raw-feedback';
 import { ReopenSelection } from '@/components/admin/reopen-selection';
+import { RemovePhoto } from '@/components/admin/remove-photo';
 import { Timeline } from '@/components/admin/timeline';
 import { Empty, PageHead, Pill } from '@/components/ui/bits';
 import { formatWhen } from '@/lib/dates';
+import { designName, PHOTO_SLOT } from '@/lib/design-spec';
 import { db } from '@/server/db';
 import { noteCounts, notesAmong } from '@/server/notes';
 import { revisionRef } from '@/server/exports';
@@ -81,7 +83,7 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
             <div>
               <Facts className="grid grid-cols-2 gap-x-5 gap-y-4" items={[
                 ['Order', revisionRef(order.reference, now.number)], ['Status', <Pill tone={order.needsRevisedExport ? 'warn' : 'ok'}>{STATUS_LABEL[order.status]}</Pill>],
-                ['Design', `Design ${now.designSlot}, revision ${now.designRevision.number}`], ['Size', now.size], ['Shirt type', now.shirtType || 'Not recorded'],
+                ['Design', `${designName(now.designSlot)}, revision ${now.designRevision.number}`], ['Size', now.size], ['Shirt type', now.shirtType || 'Not recorded'],
                 ['Colour', <span className="flex items-center gap-2"><span className="size-4 rounded-full border border-white/40" style={{ background: now.colourHex }} aria-hidden />{now.colourName}</span>], ['Submitted', formatWhen(now.submittedAt, tz)],
               ]} />
               {order.needsRevisedExport && <p className="mt-4 text-warn">The vendor has an earlier version. Create a revised export.</p>}
@@ -89,7 +91,7 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
                 <div className="mt-5 border-t border-line pt-4">
                   <p className="hint mb-1.5">Earlier versions</p>
                   <ul className="space-y-1 text-[0.925rem]">
-                    {order.revisions.slice(1).map((r) => <li key={r.id}>{revisionRef(order.reference, r.number)}: design {r.designSlot}, {r.shirtType && `${r.shirtType}, `}{r.size}, {r.colourName}{r.exports.length ? `, in export ${r.exports.map((x) => x.batch.number).join(', ')}` : ''}</li>)}
+                    {order.revisions.slice(1).map((r) => <li key={r.id}>{revisionRef(order.reference, r.number)}: {designName(r.designSlot).toLowerCase()}, {r.shirtType && `${r.shirtType}, `}{r.size}, {r.colourName}{r.exports.length ? `, in export ${r.exports.map((x) => x.batch.number).join(', ')}` : ''}</li>)}
                   </ul>
                 </div>
               )}
@@ -108,15 +110,16 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
       <section className="mt-9">
         <div className="mb-3 flex items-baseline justify-between"><h2>Designs</h2>{set && <Link className="link text-[0.925rem]" href={`/admin/designs/${set.id}`}>Open in editor</Link>}</div>
         {set ? (
-          <ul className="grid gap-4 sm:grid-cols-3">
+          <ul className={`grid gap-4 ${set.designs.length > 3 ? 'sm:grid-cols-2 xl:grid-cols-4' : 'sm:grid-cols-3'}`}>
             {set.designs.map((d) => {
               const shown = (d.approvedRevision ?? d.currentRevision)!;
               return (
                 <li key={d.id} className={`glass p-4 ${now?.designSlot === d.slot ? '!border-accent' : ''}`}>
-                  <p className="flex items-center justify-between font-medium">Design {d.slot}{now?.designSlot === d.slot ? <Pill tone="ok">Chosen</Pill> : d.approvedRevisionId ? <Pill tone="accent">Approved</Pill> : <Pill tone="warn">Draft</Pill>}</p>
+                  <p className="flex items-center justify-between font-medium">{designName(d.slot)}{now?.designSlot === d.slot ? <Pill tone="ok">Chosen</Pill> : d.approvedRevisionId ? <Pill tone="accent">{d.slot === PHOTO_SLOT ? 'On offer' : 'Approved'}</Pill> : d.slot === PHOTO_SLOT ? <Pill tone="neutral">Removed</Pill> : <Pill tone="warn">Draft</Pill>}</p>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={shot(shown.id, 'back', firstColour?.hex ?? '#1b2a4a')} alt={`Back of design ${d.slot}`} width={1360} height={1200} className="shirt mt-2 w-full" loading="lazy" />
-                  <p className="hint">Revision {shown.number}</p>
+                  <img src={shot(shown.id, 'back', firstColour?.hex ?? '#1b2a4a')} alt={`Back of ${designName(d.slot).toLowerCase()}`} width={1360} height={1200} className="shirt mt-2 w-full" loading="lazy" />
+                  <p className="hint">{d.slot !== PHOTO_SLOT ? `Revision ${shown.number}` : d.approvedRevisionId ? 'Uploaded by them' : 'Removed. Kept only for an earlier version of their order.'}</p>
+                  {d.slot === PHOTO_SLOT && d.approvedRevisionId && <div className="mt-3"><RemovePhoto employeeId={id} name={e.fullName} /></div>}
                 </li>
               );
             })}

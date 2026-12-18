@@ -9,7 +9,7 @@ export function House({ door, className = '' }: { door: Ref<SVGPathElement>; cla
       <defs>
         <linearGradient id="house-wall" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stopColor="#fff6e6" /><stop offset="1" stopColor="#eec79c" /></linearGradient>
         <linearGradient id="house-roof" x1="0" y1="0" x2="0.5" y2="1"><stop offset="0" stopColor="#ffa3a3" /><stop offset="1" stopColor="#c94a63" /></linearGradient>
-        <linearGradient id="house-door" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stopColor="color-mix(in srgb, var(--accent) 75%, #2a6fb0)" /><stop offset="1" stopColor="color-mix(in srgb, var(--accent) 40%, #123a66)" /></linearGradient>
+        <linearGradient id="house-door" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stopColor="color-mix(in srgb, var(--accent) 72%, var(--bg))" /><stop offset="1" stopColor="color-mix(in srgb, var(--accent) 38%, var(--bg))" /></linearGradient>
         <radialGradient id="house-light" cx="0.5" cy="0.7" r="0.8"><stop offset="0" stopColor="#fffbe0" /><stop offset="1" stopColor="#ffc861" /></radialGradient>
         <radialGradient id="house-glow"><stop offset="0" stopColor="#ffd98a" stopOpacity="0.55" /><stop offset="1" stopColor="#ffd98a" stopOpacity="0" /></radialGradient>
         <linearGradient id="house-hill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#3f8f78" /><stop offset="1" stopColor="#1c4a52" /></linearGradient>

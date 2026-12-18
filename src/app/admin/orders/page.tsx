@@ -4,6 +4,7 @@ import { OrdersTable, StartExport } from '@/components/admin/orders-table';
 import { Poll } from '@/components/portal/live';
 import { Empty, PageHead, Pill } from '@/components/ui/bits';
 import { formatWhen } from '@/lib/dates';
+import { designName } from '@/lib/design-spec';
 import { db } from '@/server/db';
 import { readyOrders, revisionRef } from '@/server/exports';
 import { STATUS_LABEL } from '@/server/orders';
@@ -48,7 +49,7 @@ export default async function Orders() {
               const r = o.revisions[0];
               const older = o.revisions.slice(1).find((x) => x.exports.some((e) => e.batch.status === 'READY'));
               return {
-                id: o.id, reference: revisionRef(o.reference, r.number), image: mockupUrl(r.designRevisionId, 'back', r.colourHex), employeeId: o.employeeId, name: o.employee.fullName, team: o.employee.team?.name ?? '', design: `Design ${r.designSlot}, revision ${r.designRevision.number}`, size: r.size, type: r.shirtType, colour: r.colourName, hex: r.colourHex,
+                id: o.id, reference: revisionRef(o.reference, r.number), image: mockupUrl(r.designRevisionId, 'back', r.colourHex), employeeId: o.employeeId, name: o.employee.fullName, team: o.employee.team?.name ?? '', design: `${designName(r.designSlot)}, revision ${r.designRevision.number}`, size: r.size, type: r.shirtType, colour: r.colourName, hex: r.colourHex,
                 submitted: formatWhen(r.submittedAt, tz, false), status: o.status, label: STATUS_LABEL[o.status], revised: o.needsRevisedExport, replaces: o.needsRevisedExport && older ? revisionRef(o.reference, older.number) : null, reopened: o.employee.designSet?.selectionReopened ?? false,
               };
             })}

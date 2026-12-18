@@ -206,6 +206,10 @@ export function ChoiceForm({ saved, colours, types, orders }: { saved: Settings[
         {row('Default design', form.slot ? String(form.slot) : '', [['1', 'Design 1'], ['2', 'Design 2'], ['3', 'Design 3']], (v) => setForm({ ...form, slot: v ? Number(v) : null }), form.designOpen, (designOpen) => setForm({ ...form, designOpen }), 'design')}
         {row('Default colour', form.colourId ?? '', colours.map((c) => [c.id, c.name]), (v) => setForm({ ...form, colourId: v || null }), form.colourOpen, (colourOpen) => setForm({ ...form, colourOpen }), 'colour')}
         {row('Default shirt type', form.typeId ?? '', types.map((c) => [c.id, c.name]), (v) => setForm({ ...form, typeId: v || null }), form.typeOpen, (typeOpen) => setForm({ ...form, typeOpen }), 'shirt type')}
+        <label className="flex items-start gap-3">
+          <input type="checkbox" className="check mt-0.5" checked={form.photo} disabled={!form.designOpen} onChange={(e) => setForm({ ...form, photo: e.target.checked })} />
+          <span>Employees can print a photo of their own<span className="hint block">{form.designOpen ? 'Next to their three designs they can upload a photo. It is fitted to the back automatically, and the front stays the same.' : 'Only while employees can change the design.'}</span></span>
+        </label>
         {orders > 0 && <Notice tone="accent"><p>{orders} submitted {orders === 1 ? 'order keeps its' : 'orders keep their'} choices. New rules apply when someone submits or changes a shirt.</p></Notice>}
       </div>
       <button className="btn btn-primary mt-6" disabled={pending}>Save employee choices</button>

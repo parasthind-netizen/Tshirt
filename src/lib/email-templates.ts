@@ -1,3 +1,4 @@
+import { emailColours } from './theme';
 export const VARIABLES = {
   first_name: 'Asha', event_title: 'Techsara Feedback Chain', team_name: 'Sakshi Team', recipient_name: 'Rohan Mehta',
   feedback_deadline: '18 Dec 2026, 6:00 pm IST', selection_deadline: '22 Dec 2026, 6:00 pm IST', site_url: 'https://event.example.com',
@@ -134,13 +135,14 @@ const POSTER = "Anton,Impact,Haettenschweiler,'Arial Narrow Bold','Arial Black',
  * Built from tables and inline styles because that is what mail apps reliably draw.
  */
 export function renderEmail(template: { subject: string; body: string }, vars: Vars, theme: Theme = DEFAULT_THEME, images: EmailImages = {}) {
+  const tint = emailColours(theme);
   const subject = fillIn(template.subject, vars).replace(/[\r\n]+/g, ' ').trim();
   const body = fillIn(template.body, vars);
   const safeLink = (url: string) => (/^https?:\/\//i.test(url) ? esc(url) : '#');
   const inline = (raw: string) =>
     raw.split(/(\[[^\]]+\]\([^)\s]+\)|\*\*[^*]+\*\*)/).map((part) => {
       const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(part);
-      if (link) return `<a href="${safeLink(link[2])}" style="color:#1463a8;font-weight:600">${esc(link[1])}</a>`;
+      if (link) return `<a href="${safeLink(link[2])}" style="color:${tint.link};font-weight:600">${esc(link[1])}</a>`;
       const bold = /^\*\*([^*]+)\*\*$/.exec(part);
       return bold ? `<strong style="color:${theme.background}">${esc(bold[1])}</strong>` : esc(part);
     }).join('').replace(/\n/g, '<br>');
@@ -154,7 +156,7 @@ export function renderEmail(template: { subject: string; body: string }, vars: V
       return `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:28px 0 10px"><tr><td bgcolor="${theme.background}" style="border-radius:999px;background:${theme.background}"><a href="${safeLink(button[2])}" style="display:inline-block;padding:16px 32px;font-family:${SANS};font-size:17px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:999px">${esc(button[1])}&nbsp;&nbsp;&rarr;</a></td></tr></table>`;
     }
     if (b.startsWith('# ')) {
-      return `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:22px 0"><tr><td align="center" bgcolor="#e8f3fc" style="background:#e8f3fc;border-radius:18px;padding:26px 12px;font-family:${SANS};font-size:42px;line-height:1.1;font-weight:800;letter-spacing:9px;color:${theme.background}">${inline(b.slice(2))}</td></tr></table>`;
+      return `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:22px 0"><tr><td align="center" bgcolor="${tint.panel}" style="background:${tint.panel};border-radius:18px;padding:26px 12px;font-family:${SANS};font-size:42px;line-height:1.1;font-weight:800;letter-spacing:9px;color:${theme.background}">${inline(b.slice(2))}</td></tr></table>`;
     }
     return `<p style="margin:0 0 16px">${inline(b)}</p>`;
   }).join('');
@@ -169,16 +171,16 @@ export function renderEmail(template: { subject: string; body: string }, vars: V
   const preheader = plain(parts.find((b) => !/^(hi|hello|dear)\b/i.test(b)) ?? '').replace(/\s+/g, ' ').slice(0, 140);
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${esc(subject)}</title>
 <style>@media (max-width:480px){.pad{padding-left:24px!important;padding-right:24px!important}.title{font-size:38px!important}}</style></head>
-<body style="margin:0;padding:0;background:#dbe7f2">
+<body style="margin:0;padding:0;background:${tint.page}">
 <div style="display:none;max-height:0;overflow:hidden;opacity:0">${esc(preheader)}</div>
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#dbe7f2" style="background:#dbe7f2"><tr><td align="center" style="padding:28px 12px">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="${tint.page}" style="background:${tint.page}"><tr><td align="center" style="padding:28px 12px">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;border-radius:26px;overflow:hidden;background:#ffffff">
 <tr><td class="pad" bgcolor="${theme.background}" style="background:${theme.background};padding:26px 40px 22px">${mark}</td></tr>
 ${banner ? `<tr><td bgcolor="${theme.background}" style="background:${theme.background};font-size:0;line-height:0"><img src="${esc(banner.src)}" width="600" alt="${esc(banner.alt)}" style="display:block;width:100%;max-width:600px;height:auto;border:0;color:#ffffff;font-family:${SANS};font-size:16px;line-height:1.4"></td></tr>` : ''}
 ${title ? `<tr><td class="pad" bgcolor="${theme.background}" style="background:${theme.background};padding:${banner ? 26 : 10}px 40px 36px"><h1 class="title" style="margin:0;font-family:${POSTER};font-size:52px;line-height:1.06;font-weight:400;letter-spacing:0.5px;text-transform:uppercase;color:#ffffff">${inline(title).replaceAll(`color:${theme.background}`, 'color:#ffffff')}</h1></td></tr>` : ''}
 <tr><td bgcolor="${theme.accent}" style="background:${theme.accent};height:6px;font-size:0;line-height:0">&nbsp;</td></tr>
 <tr><td class="pad" style="padding:34px 40px 30px;font-family:${SANS};font-size:17px;line-height:1.6;color:#33475c">${blocks}</td></tr>
-<tr><td class="pad" style="padding:0 40px 34px;font-family:${SANS};font-size:13px;line-height:1.55;color:#5d7186"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td style="border-top:1px solid #dbe7f2;padding-top:18px"><strong style="color:#33475c">${company}</strong><br>${esc(vars.event_title ?? '')}. Sent automatically to people taking part in the event.</td></tr></table></td></tr>
+<tr><td class="pad" style="padding:0 40px 34px;font-family:${SANS};font-size:13px;line-height:1.55;color:#5d7186"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td style="border-top:1px solid ${tint.page};padding-top:18px"><strong style="color:#33475c">${company}</strong><br>${esc(vars.event_title ?? '')}. Sent automatically to people taking part in the event.</td></tr></table></td></tr>
 </table></td></tr></table></body></html>`;
   return { subject, html, text: [title, ...parts].filter((x): x is string => !!x).map(plain).join('\n\n') };
 }

@@ -1,11 +1,12 @@
 'use client';
-import { Plus, Trash2 } from 'lucide-react';
+import { Check, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { saveAdminAccess, saveEvent, saveFeedbackRules, savePrint, saveShirtOptions } from '@/app/actions/admin';
 import { VoiceStatus } from '@/components/admin/voice-status';
 import { Field, Notice } from '@/components/ui/bits';
 import { useAction } from '@/components/ui/use-action';
-import { luminance } from '@/lib/colour';
+import { contrast, HEX, luminance, TEXT_COLOUR } from '@/lib/colour';
+import { accentReadable, THEMES, themeColours, type Theme } from '@/lib/theme';
 import { duration, fromLocalInput, toLocalInput } from '@/lib/dates';
 import type { Question, Settings } from '@/lib/settings-schema';
 import type { VoiceState } from '@/server/voice';
@@ -20,7 +21,63 @@ const Panel = ({ title, hint, children, onSave, button = 'Save', pending }: { ti
 );
 const numbers = (text: string) => text.split(/[,\s]+/).filter(Boolean).map(Number);
 
-export function EventIdentity({ event, voice }: { event: Settings['event']; voice: VoiceState }) {
+const same = (a: Theme, b: Theme) => a.background.toLowerCase() === b.background.toLowerCase() && a.accent.toLowerCase() === b.accent.toLowerCase();
+
+/** A small copy of the site in these colours: a card, some text and a button. */
+function ThemePreview({ theme }: { theme: Theme }) {
+  const { ink, muted } = themeColours(theme);
+  return (
+    <div className="relative overflow-hidden rounded-2xl border p-4" style={{ background: theme.background, borderColor: `color-mix(in srgb, ${theme.accent} 25%, transparent)` }} aria-hidden>
+      <div className="pointer-events-none absolute inset-x-0 -top-16 h-32 rounded-full blur-2xl" style={{ background: `color-mix(in srgb, ${theme.accent} 30%, transparent)` }} />
+      <div className="relative rounded-xl border p-3.5" style={{ background: `color-mix(in srgb, ${theme.accent} 7%, transparent)`, borderColor: `color-mix(in srgb, ${theme.accent} 20%, transparent)` }}>
+        <p className="poster text-[1.35rem] leading-none" style={{ color: ink }}>Choose your <span style={{ color: theme.accent }}>T-shirt</span></p>
+        <p className="mt-1.5 text-[0.8rem]" style={{ color: muted }}>Three designs, made for you.</p>
+        <div className="mt-3 flex items-center gap-2">
+          <span className="rounded-full px-3.5 py-1.5 text-[0.78rem] font-bold" style={{ background: theme.accent, color: theme.background }}>Enter event</span>
+          <span className="rounded-full border px-3 py-1.5 text-[0.78rem] font-semibold" style={{ color: ink, borderColor: `color-mix(in srgb, ${theme.accent} 30%, transparent)` }}>Later</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Ready-made colour pairs, one taken from the logo when it has a clear colour, and the colours themselves. */
+function ThemePicker({ value, onChange, fromLogo }: { value: Theme; onChange: (t: Theme) => void; fromLogo: Theme | null }) {
+  const choices = [...(fromLogo ? [{ id: 'logo', name: 'From your logo', ...fromLogo }] : []), ...THEMES];
+  const valid = HEX.test(value.background) && HEX.test(value.accent);
+  return (
+    <div className="space-y-4">
+      <div>
+        <p className="label">Site colours</p>
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3" role="radiogroup" aria-label="Site colours">
+          {choices.map((t) => {
+            const on = valid && same(t, value);
+            return (
+              <button key={t.id} type="button" role="radio" aria-checked={on} onClick={() => onChange({ background: t.background, accent: t.accent })}
+                className={`relative flex items-center gap-3 rounded-xl border p-2.5 text-left text-[0.9rem] font-semibold transition-colors ${on ? 'border-accent bg-[color-mix(in_srgb,var(--accent)_13%,transparent)]' : 'border-line hover:bg-[var(--glass-strong)]'}`}>
+                <span className="relative grid size-9 shrink-0 place-items-center overflow-hidden rounded-full border border-white/20" style={{ background: t.background }}>
+                  <span className="size-4 rounded-full" style={{ background: t.accent, boxShadow: `0 0 12px ${t.accent}` }} />
+                </span>
+                <span className="min-w-0 leading-tight">{t.id === 'logo' && <Sparkles className="mr-1 inline size-3.5 text-accent" aria-hidden />}{t.name}</span>
+                {on && <Check className="absolute right-2 top-2 size-3.5 text-accent" strokeWidth={3} aria-hidden />}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-end gap-6">
+        <Field label="Background">{(p) => <input {...p} type="color" className="input" value={value.background} onChange={(e) => onChange({ ...value, background: e.target.value })} />}</Field>
+        <Field label="Accent">{(p) => <input {...p} type="color" className="input" value={value.accent} onChange={(e) => onChange({ ...value, accent: e.target.value })} />}</Field>
+        <p className="hint mb-2 min-w-40 flex-1">Or pick your own. Text colours follow automatically.</p>
+      </div>
+      {valid && <ThemePreview theme={value} />}
+      {valid && contrast(value.background, TEXT_COLOUR) < 10 && <Notice tone="warn"><p>Choose a darker background so text stays readable.</p></Notice>}
+      {valid && contrast(value.background, TEXT_COLOUR) >= 10 && !accentReadable(value) && <Notice tone="warn"><p>Choose a lighter accent. Buttons print the background colour on it, so the two must stand apart.</p></Notice>}
+    </div>
+  );
+}
+
+export function EventIdentity({ event, voice, fromLogo = null }: { event: Settings['event']; voice: VoiceState; fromLogo?: Theme | null }) {
   const [form, setForm] = useState({ companyName: event.companyName, title: event.title, welcomeHeading: event.welcomeHeading, welcomeBody: event.welcomeBody, greeting: event.greeting, greetingAloud: event.greetingAloud, background: event.background, accent: event.accent });
   const { act, pending } = useAction();
   return (
@@ -29,14 +86,10 @@ export function EventIdentity({ event, voice }: { event: Settings['event']; voic
       <Field label="Event name">{(p) => <input {...p} className="input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} maxLength={80} required />}</Field>
       <Field label="Welcome headline">{(p) => <input {...p} className="input" value={form.welcomeHeading} onChange={(e) => setForm({ ...form, welcomeHeading: e.target.value })} maxLength={100} required />}</Field>
       <Field label="Welcome text">{(p) => <textarea {...p} className="input" rows={4} value={form.welcomeBody} onChange={(e) => setForm({ ...form, welcomeBody: e.target.value })} maxLength={600} />}</Field>
-      <Field label="What the welcome doll says" hint="{{first_name}}, {{company_name}} and {{event_title}} are filled in. Leave it empty to hide the doll.">{(p) => <textarea {...p} className="input" rows={4} value={form.greeting} onChange={(e) => setForm({ ...form, greeting: e.target.value })} maxLength={300} />}</Field>
+      <Field label="What the welcome doll says" hint="{{first_name}}, {{company_name}} and {{event_title}} are filled in. A blank line starts a new, smaller paragraph. Leave it empty to hide the doll.">{(p) => <textarea {...p} className="input" rows={4} value={form.greeting} onChange={(e) => setForm({ ...form, greeting: e.target.value })} maxLength={300} />}</Field>
       <label className="!mt-3 flex items-start gap-3"><input type="checkbox" className="check mt-0.5" checked={form.greetingAloud} onChange={(e) => setForm({ ...form, greetingAloud: e.target.checked })} /><span>She says it aloud<span className="hint block">Once, after each person signs in.</span></span></label>
       {event.greetingAloud && event.greeting && <VoiceStatus voice={voice} className="!mt-3" />}
-      <div className="flex flex-wrap gap-6">
-        <Field label="Background">{(p) => <input {...p} type="color" className="input" value={form.background} onChange={(e) => setForm({ ...form, background: e.target.value })} />}</Field>
-        <Field label="Accent">{(p) => <input {...p} type="color" className="input" value={form.accent} onChange={(e) => setForm({ ...form, accent: e.target.value })} />}</Field>
-        <div className="grid min-w-40 flex-1 place-items-center rounded-xl border border-line px-4 py-3" style={{ background: form.background, color: '#eaf4ff' }}><span>Sample <strong style={{ color: form.accent }}>accent</strong></span></div>
-      </div>
+      <ThemePicker value={{ background: form.background, accent: form.accent }} onChange={(t) => setForm({ ...form, ...t })} fromLogo={fromLogo} />
     </Panel>
   );
 }

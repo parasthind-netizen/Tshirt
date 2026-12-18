@@ -419,6 +419,30 @@ try {
   await a.waitForTimeout(1500);
   await shot(a, '10-branding');
 
+  console.log('\n6a2. Site colours');
+  await a.getByRole('radio', { name: 'From your logo' }).waitFor();
+  ok(true, 'a colour theme taken from the uploaded logo is on offer');
+  await a.getByRole('radio', { name: 'Royal purple' }).click();
+  await a.getByRole('radio', { name: 'Royal purple' }).scrollIntoViewIfNeeded();
+  await shot(a, '10b-theme-picker', false);
+  await a.getByRole('button', { name: 'Save event' }).click();
+  await a.getByText('Event saved.').waitFor();
+  const purple = await person({ storageState: await people.nishtha.context.storageState() });
+  await purple.page.goto('/portal');
+  await enter(purple.page);
+  const colours = () => purple.page.evaluate(() => ['--bg', '--accent', '--ink', '--muted'].map((v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim()).join(' '));
+  ok((await colours()) === '#13082a #c6a8ff #f0e8ff #aca3ce', 'the whole site turns purple, text colours included');
+  ok((await purple.page.locator('meta[name=theme-color]').getAttribute('content')) === '#13082a', 'and so does the phone’s address bar');
+  await purple.page.waitForTimeout(1500);
+  await shot(purple.page, '10c-purple-home');
+  await purple.page.setViewportSize({ width: 390, height: 844 });
+  await purple.page.waitForTimeout(800);
+  await shot(purple.page, '10d-purple-phone', false);
+  await purple.context.close();
+  await a.getByRole('radio', { name: 'Night blue' }).click();
+  await a.getByRole('button', { name: 'Save event' }).click();
+  await until('the blue theme again', async () => (await q(`SELECT value->>'background' v FROM "Setting" WHERE key = 'event'`))[0].v === '#071426');
+
   console.log('\n6b. T-shirt defaults');
   await a.goto('/admin/shirts');
   await a.getByRole('img', { name: 'Preview of this default design' }).waitFor();
@@ -874,17 +898,44 @@ try {
   await r2.goto('/portal/designs');
   await loaded(r2, '[role=radio] img', 6);
   ok(!(await r2.locator('body').innerText()).includes('Finds the bug') && JSON.stringify(await q('SELECT r.spec FROM "Design" d JOIN "DesignRevision" r ON r.id = d."currentRevisionId" JOIN "DesignSet" s ON s.id = d."setId" JOIN "Employee" e ON e.id = s."employeeId" WHERE e.email = $1', [mail('aarav')])).includes(pair[0] === 'aarav' ? 'calm in every storm' : 'teaches it by Friday'), 'the new designs use only the new words');
-  await r2.getByRole('radio', { name: 'Design 3' }).click();
+  // This time he prints a photo of his own.
+  const snapshot = await sharp({ create: { width: 2400, height: 1800, channels: 3, background: '#7a3fd0' } })
+    .composite([{ input: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="1800"><circle cx="1200" cy="900" r="520" fill="#ffd36e"/><circle cx="1020" cy="800" r="70" fill="#2b1a4a"/><circle cx="1380" cy="800" r="70" fill="#2b1a4a"/><path d="M930 1050q270 230 540 0" stroke="#2b1a4a" stroke-width="60" fill="none" stroke-linecap="round"/></svg>') }])
+    .withMetadata({ orientation: 1, exif: { IFD0: { Model: 'Test Phone' } } }).jpeg({ quality: 90 }).toBuffer();
+  const [chooser] = await Promise.all([r2.waitForEvent('filechooser'), r2.getByRole('button', { name: /^Your photo/ }).click()]);
+  await chooser.setFiles({ name: 'me.jpg', mimeType: 'image/jpeg', buffer: snapshot });
+  await r2.getByRole('radio', { name: 'Your photo' }).waitFor({ timeout: 60_000 });
+  await loaded(r2, '[role=radio] img', 8);
+  ok((await r2.getByRole('radio', { name: 'Your photo' }).getAttribute('aria-checked')) === 'true', 'an uploaded photo becomes a fourth choice, and is chosen');
+  ok(!(await r2.getByRole('button', { name: /^Your photo/ }).count()), 'the upload tile gives way to the photo itself');
   await r2.getByLabel('Size', { exact: true }).selectOption({ label: 'L' });
   await r2.getByLabel('Colour', { exact: true }).selectOption({ label: 'White' });
   await r2.getByLabel('Shirt type').selectOption({ label: 'Round neck' });
+  await r2.waitForTimeout(2500);
+  await shot(r2, '22a-own-photo');
+  const handset = await person({ viewport: { width: 390, height: 844 }, storageState: await people.aarav.context.storageState() });
+  await handset.page.goto('/portal/designs');
+  await loaded(handset.page, '[role=radio] img', 8);
+  await handset.page.getByRole('radiogroup', { name: 'Designs' }).scrollIntoViewIfNeeded();
+  await handset.page.waitForTimeout(800);
+  await shot(handset.page, '22b-own-photo-phone', false);
+  const overflow = await handset.page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  ok(overflow <= 0, 'four choices fit a phone without sideways scrolling');
+  await handset.context.close();
   await r2.getByRole('button', { name: 'Review my T-shirt' }).click();
+  await r2.getByRole('dialog').getByText('Your photo', { exact: true }).waitFor();
+  await shot(r2, '22c-own-photo-summary', false);
   await r2.getByRole('button', { name: 'Submit for Printing' }).click();
   await r2.waitForURL('**/portal/reveal');
   await until('the order email', () => inbox.some((m) => m.id > secondRound && m.to === mail('aarav') && /^T-shirt order .* received/.test(m.subject)));
   await a.goto('/admin/orders');
   await a.getByText('Aarav Demo').first().waitFor();
   ok((await q('SELECT count(*)::int n FROM "ShirtOrder" o JOIN "Employee" e ON e.id = o."employeeId" WHERE e.email = $1', [mail('aarav')]))[0].n === 1, 'the second order is on the final print list, once');
+  ok((await q('SELECT r."designSlot" FROM "OrderRevision" r JOIN "ShirtOrder" o ON o.id = r."orderId" JOIN "Employee" e ON e.id = o."employeeId" WHERE e.email = $1', [mail('aarav')]))[0].designSlot === 4, 'and it is the photo');
+  await a.getByText(/Own photo, revision 1/).first().waitFor();
+  ok(true, 'admins see it as Own photo');
+  const stored = await q(`SELECT a.key FROM "Asset" a WHERE a.kind = 'PHOTO'`);
+  ok(stored.length === 1 && !fs.readFileSync(`.data/e2e-storage/${stored[0].key}`).includes('Test Phone'), 'the stored photo has no camera details');
 
   console.log('\nDelete');
   await a.goto('/admin/employees');
@@ -893,6 +944,7 @@ try {
   await a.getByRole('button', { name: 'Delete permanently' }).click();
   await a.getByText('No employees here yet').waitFor();
   ok((await q('SELECT (SELECT count(*) FROM "Employee") + (SELECT count(*) FROM "Chain") + (SELECT count(*) FROM "Feedback") + (SELECT count(*) FROM "ShirtOrder") AS n'))[0].n === '0', 'deleting everyone leaves no test data behind');
+  ok((await q(`SELECT count(*)::int n FROM "Asset" WHERE kind = 'PHOTO'`))[0].n === 0 && !stored.some((p) => fs.existsSync(`.data/e2e-storage/${p.key}`)), 'and their photos are deleted from storage');
   await voices(2, 'only the general greeting');
   ok(true, 'and nobody’s name stays recorded');
   for (const name of ['aarav', 'kavya', 'nishtha']) {

@@ -1,6 +1,7 @@
 import type { OrderStatus } from '@/generated/prisma/client';
 import { z } from 'zod';
 import { HEX } from '@/lib/colour';
+import { PHOTO_SLOT, designName } from '@/lib/design-spec';
 import { diff, log, type Actor } from './activity';
 import { db, type Db, type Tx } from './db';
 import { queueEmail } from './email';
@@ -20,7 +21,7 @@ export function selectionWindow({ deadline, reopened, status }: WindowInput) {
 }
 
 const describe = (r: { designSlot: number; shirtType: string; size: string; colourName: string }) =>
-  [`Design ${r.designSlot}`, r.shirtType, `size ${r.size}`, r.colourName].filter(Boolean).join(', ');
+  [designName(r.designSlot), r.shirtType, `size ${r.size}`, r.colourName].filter(Boolean).join(', ');
 
 /** Defaults and locks, resolved against what is on offer now. A default that was switched off falls back to the first option. */
 export async function shirtChoices(client: Db = db) {
@@ -32,7 +33,7 @@ export async function shirtChoices(client: Db = db) {
     const chosen = list.find((x) => x.id === id) ?? (open ? undefined : list[0]);
     return { list: open || !chosen ? list : [chosen], defaultId: chosen?.id ?? null };
   };
-  return { sizes, colours: resolve(colours, choice.colourId, choice.colourOpen), types: resolve(types, choice.typeId, choice.typeOpen), slot: choice.slot, designOpen: choice.designOpen };
+  return { sizes, colours: resolve(colours, choice.colourId, choice.colourOpen), types: resolve(types, choice.typeId, choice.typeOpen), slot: choice.slot, designOpen: choice.designOpen, photo: choice.photo && choice.designOpen };
 }
 
 export async function submitSelection(user: { id: string; name: string; employeeId: string }, input: { designRevisionId: string; sizeId: string; colourId: string; typeId: string }) {
@@ -44,7 +45,9 @@ export async function submitSelection(user: { id: string; name: string; employee
     const design = set.designs.find((d) => d.approvedRevisionId === input.designRevisionId);
     if (!design) throw new AppError('This design was updated while you were choosing. Refresh to see the latest version.');
     const offer = await shirtChoices(tx);
-    if (!offer.designOpen && design.slot !== offer.slot) throw new AppError('The event team has set one design for everyone. Refresh to see it.');
+    if (design.slot === PHOTO_SLOT ? !offer.photo : !offer.designOpen && design.slot !== offer.slot) {
+      throw new AppError(design.slot === PHOTO_SLOT ? 'The event team has switched off photo T-shirts. Choose one of your designs.' : 'The event team has set one design for everyone. Refresh to see it.');
+    }
     const size = offer.sizes.find((s) => s.id === input.sizeId);
     const colour = offer.colours.list.find((c) => c.id === input.colourId);
     const type = offer.types.list.find((t) => t.id === input.typeId);

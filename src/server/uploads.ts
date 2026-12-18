@@ -1,10 +1,11 @@
 import sharp from 'sharp';
 import type { Settings } from '@/lib/settings-schema';
+import { themeFromPixels, type Theme } from '@/lib/theme';
 import { log, type Actor } from './activity';
 import { db } from './db';
 import { AppError } from './errors';
 import { getSetting, updateSetting } from './settings';
-import { saveAsset } from './storage';
+import { readAsset, saveAsset } from './storage';
 
 const MB = 1024 * 1024;
 const cleanName = (name: string) => name.replace(/[^\w.\- ]+/g, '_').slice(-100);
@@ -30,6 +31,19 @@ async function toPng(file: File) {
 export async function uploadImage(file: File, kind: 'LOGO' | 'ARTWORK') {
   const { data, width, height } = await toPng(file);
   return saveAsset({ kind, body: data, mime: 'image/png', ext: 'png', filename: cleanName(file.name), width, height });
+}
+
+const logoThemes = new Map<string, Theme | null>();
+/** Site colours in the main colour of a logo, worked out once per logo file. */
+export async function logoTheme(assetId: string | null) {
+  if (!assetId) return null;
+  if (!logoThemes.has(assetId)) {
+    const theme = await readAsset(assetId)
+      .then(({ body }) => sharp(body).resize({ width: 96, height: 96, fit: 'inside' }).ensureAlpha().raw().toBuffer())
+      .then((pixels) => themeFromPixels(pixels, 4), () => null);
+    logoThemes.set(assetId, theme);
+  }
+  return logoThemes.get(assetId) ?? null;
 }
 
 const LOGO_SLOTS = { portalLogoId: 'portal logo', printLogoOnDarkId: 'print logo for dark shirts', printLogoOnLightId: 'print logo for light shirts' } as const;

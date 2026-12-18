@@ -1,4 +1,6 @@
 export const HEX = /^#[0-9a-f]{6}$/i;
+/** The pale text every site background has to carry. */
+export const TEXT_COLOUR = '#eaf4ff';
 
 export const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
 

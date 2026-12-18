@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { Timeline } from '@/components/admin/timeline';
 import { Notice, PageHead } from '@/components/ui/bits';
 import { duration, formatWhen } from '@/lib/dates';
+import { designName } from '@/lib/design-spec';
 import { setupCodeOpen } from '@/server/auth';
 import { db } from '@/server/db';
 import { mailMode } from '@/server/email';
@@ -81,7 +82,7 @@ export default async function Overview() {
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={mockupUrl(x.revisionId, 'back', x.hex)} alt={`Back of ${x.name}’s T-shirt`} width={1360} height={1200} loading="lazy" className="shirt w-full" />
                   <span className="mt-2 block font-semibold">{x.name}</span>
-                  <span className="block text-[0.9rem] text-muted">Design {x.slot}, {[x.type, `size ${x.size}`, x.colour].filter(Boolean).join(', ')}</span>
+                  <span className="block text-[0.9rem] text-muted">{designName(x.slot)}, {[x.type, `size ${x.size}`, x.colour].filter(Boolean).join(', ')}</span>
                 </Link>
               </li>
             ))}

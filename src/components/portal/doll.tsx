@@ -9,7 +9,7 @@ export function Doll({ speaking, pose, ref }: { speaking?: boolean; pose?: 'run'
         <linearGradient id="doll-limb" x1="0" x2="1"><stop offset="0" stopColor="#f8cba8" /><stop offset="1" stopColor="#d58d62" /></linearGradient>
         <radialGradient id="doll-hair" cx="0.36" cy="0.2" r="0.85"><stop offset="0" stopColor="#94604a" /><stop offset="0.4" stopColor="#57342a" /><stop offset="1" stopColor="#2b1815" /></radialGradient>
         <radialGradient id="doll-eye" cx="0.5" cy="0.85" r="0.8"><stop offset="0" stopColor="#8a5536" /><stop offset="0.6" stopColor="#321a14" /><stop offset="1" stopColor="#1c0e0c" /></radialGradient>
-        <linearGradient id="doll-tee" gradientUnits="userSpaceOnUse" x1="90" y1="225" x2="240" y2="320"><stop offset="0" stopColor="color-mix(in srgb, var(--accent) 55%, white)" /><stop offset="0.5" stopColor="var(--accent)" /><stop offset="1" stopColor="color-mix(in srgb, var(--accent) 70%, #123)" /></linearGradient>
+        <linearGradient id="doll-tee" gradientUnits="userSpaceOnUse" x1="90" y1="225" x2="240" y2="320"><stop offset="0" stopColor="color-mix(in srgb, var(--accent) 55%, white)" /><stop offset="0.5" stopColor="var(--accent)" /><stop offset="1" stopColor="color-mix(in srgb, var(--accent) 70%, var(--bg))" /></linearGradient>
         <linearGradient id="doll-denim" x1="0" y1="0" x2="0.8" y2="1"><stop offset="0" stopColor="#5c83c0" /><stop offset="1" stopColor="#2c4a7c" /></linearGradient>
         <linearGradient id="doll-shoe" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#ffffff" /><stop offset="1" stopColor="#c9d8e8" /></linearGradient>
         <filter id="doll-soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6" /></filter>
@@ -43,8 +43,8 @@ export function Doll({ speaking, pose, ref }: { speaking?: boolean; pose?: 'run'
         {/* T-shirt */}
         <path d="M127 232Q168 220 209 232L221 316Q168 330 115 316Z" fill="url(#doll-tee)" />
         <g clipPath="url(#doll-torso)">
-          <ellipse cx="168" cy="221" rx="44" ry="20" fill="#0a2038" opacity="0.45" filter="url(#doll-soft)" />
-          <path d="M112 309Q168 322 224 309" stroke="#0a2038" strokeOpacity="0.22" strokeWidth="1.800" fill="none" />
+          <ellipse cx="168" cy="221" rx="44" ry="20" fill="var(--bg)" opacity="0.45" filter="url(#doll-soft)" />
+          <path d="M112 309Q168 322 224 309" stroke="var(--bg)" strokeOpacity="0.22" strokeWidth="1.800" fill="none" />
         </g>
         <path d="M168 298C142 280 145 259 157 259C163 259 167 264 168 268C169 264 173 259 179 259C191 259 194 280 168 298Z" fill="#fff" />
 

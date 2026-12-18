@@ -3,6 +3,8 @@ import { z } from 'zod';
 import type { OrderStatus } from '@/generated/prisma/client';
 import type { TemplateKey } from '@/lib/email-templates';
 import { cleanCredential } from '@/lib/mail-errors';
+import { HEX } from '@/lib/colour';
+import { accentReadable } from '@/lib/theme';
 import type { Settings } from '@/lib/settings-schema';
 import { log } from '@/server/activity';
 import { composeMockup } from '@/server/art/mockup';
@@ -18,6 +20,7 @@ import { requestExport } from '@/server/exports';
 import { notesAbout } from '@/server/notes';
 import * as orders from '@/server/orders';
 import * as people from '@/server/people';
+import { removePhoto } from '@/server/photos';
 import * as roster from '@/server/roster';
 import { asAdmin, str, strs } from '@/server/session';
 import { getSetting, updateSetting } from '@/server/settings';
@@ -170,6 +173,12 @@ export async function saveDesign(designId: string, spec: unknown, expectedRevisi
 export async function getApprovalImpact(setId: string) {
   return asAdmin(() => designs.approvalImpact(str(setId)));
 }
+/** Takes away a photo an employee uploaded for their shirt, for example one that should not be printed. */
+export async function removeEmployeePhoto(employeeId: string) {
+  return asAdmin(async (actor) => {
+    if (!(await removePhoto(actor, str(employeeId), 'admin'))) throw new AppError('They have no photo to remove.');
+  });
+}
 export async function approveSet(setId: string, seen: string[]) {
   return asAdmin((actor) => designs.approveSet(actor, str(setId), strs(seen)));
 }
@@ -231,6 +240,7 @@ export async function saveEvent(patch: Partial<Settings['event']>) {
   return asAdmin(async (actor) => {
     const next = { ...(await getSetting('event')), ...patch };
     if (next.startsAt && next.endsAt && next.startsAt >= next.endsAt) throw new AppError('The event must end after it starts.');
+    if ((patch.accent || patch.background) && HEX.test(next.accent) && HEX.test(next.background) && !accentReadable(next)) throw new AppError('Choose a lighter accent colour. Buttons print the background colour on it, so the two must stand apart.');
     await updateSetting(actor, 'event', patch);
   });
 }

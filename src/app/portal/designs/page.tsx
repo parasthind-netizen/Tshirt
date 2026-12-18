@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { ShirtSlot } from '@/components/shirt/stage-host';
 import { Notice } from '@/components/ui/bits';
 import { formatWhen } from '@/lib/dates';
+import { PHOTO_SLOT } from '@/lib/design-spec';
 import { shirtChoices } from '@/server/orders';
 import { people } from '@/server/notes';
 import { frozenSizes, portalState } from '@/server/portal';
@@ -26,22 +27,25 @@ export default async function DesignsPage() {
     );
   }
   const offer = await shirtChoices();
-  const designs = offer.designOpen ? s.designs : s.designs.filter((d) => d.slot === offer.slot);
+  const made = s.designs.filter((d) => d.slot !== PHOTO_SLOT);
+  // Their own photo is a choice while photos are allowed, and stays visible if their order already has it.
+  const own = s.designs.find((d) => d.slot === PHOTO_SLOT && (offer.photo || s.current?.designSlot === PHOTO_SLOT));
+  const designs = [...(offer.designOpen ? made : made.filter((d) => d.slot === offer.slot)), ...(own ? [own] : [])];
   const withSizes = await Promise.all(designs.map(async (d) => ({ ...d, ...(await frozenSizes(d.revisionId)) })));
   return (
     <Picker
       heading={
         <>
-          <h1 className={TITLE}>{designs.length > 1 ? 'Choose your T-shirt' : 'Your T-shirt'}</h1>
+          <h1 className={TITLE}>{designs.length > 1 || offer.photo ? 'Choose your T-shirt' : 'Your T-shirt'}</h1>
           <p className="mt-3 max-w-xl text-muted">
-            {designs.length > 1 ? 'Three designs, made for you.' : 'This design was made for you.'}{s.event.selectionDeadline && s.window.open ? ` Choose by ${formatWhen(s.event.selectionDeadline, s.event.timezone)}.` : ''}
+            {made.length > 1 && offer.designOpen ? `Three designs, made for you${offer.photo ? ', or a photo of your own' : ''}.` : offer.photo ? 'This design was made for you, or print a photo of your own.' : 'This design was made for you.'}{s.event.selectionDeadline && s.window.open ? ` Choose by ${formatWhen(s.event.selectionDeadline, s.event.timezone)}.` : ''}
           </p>
           {!s.window.open && <div className="mt-5"><Notice tone="accent">{s.window.reason}</Notice></div>}
         </>
       }
       designs={withSizes} sizes={offer.sizes.map(({ id, label }) => ({ id, name: label }))} colours={offer.colours.list.map(({ id, name, hex, tone }) => ({ id, name, hex, tone }))} types={offer.types.list.map(({ id, name }) => ({ id, name }))}
-      defaults={{ slot: offer.slot, colourId: offer.colours.defaultId, typeId: offer.types.defaultId }} canChange={s.window.open}
-      current={s.current && { slot: s.current.designSlot, size: s.current.size, type: s.current.shirtType, colourName: s.current.colourName, reference: s.order!.reference }}
+      defaults={{ slot: offer.slot, colourId: offer.colours.defaultId, typeId: offer.types.defaultId }} canChange={s.window.open} photo={offer.photo}
+      current={s.current && { slot: s.current.designSlot, revisionId: s.current.designRevisionId, size: s.current.size, type: s.current.shirtType, colourName: s.current.colourName, reference: s.order!.reference }}
     />
   );
 }

@@ -7,7 +7,7 @@ import { Field, Notice, Pill } from '@/components/ui/bits';
 import { useAction } from '@/components/ui/use-action';
 import { SymbolMark } from '@/components/symbol';
 import { SYMBOL_NAMES, symbolMeans } from '@/lib/symbols';
-import { FONTS, LAYOUTS, type DesignSpec, type Issue, type Layout } from '@/lib/design-spec';
+import { FONTS, LAYOUTS, designName, type DesignSpec, type Issue, type Layout } from '@/lib/design-spec';
 
 type Revision = { id: string; number: number; by: string; at: string; note: string | null; approved: boolean; spec: DesignSpec };
 type Design = { id: string; slot: number; revisionId: string; number: number; spec: DesignSpec; issues: Issue[]; revisions: Revision[] };
@@ -70,7 +70,7 @@ export function DesignEditor({ designs, colours, defaultLogo, print }: Props) {
       <div className="mb-5 flex flex-wrap gap-2" role="tablist" aria-label="Design">
         {designs.map((d) => (
           <button key={d.slot} type="button" role="tab" aria-selected={d.slot === slot} className={`btn ${d.slot === slot ? 'btn-primary' : 'btn-quiet'}`} onClick={() => { setSlot(d.slot); setLive(null); setNote(''); }}>
-            Design {d.slot}{drafts[d.slot] && !same(drafts[d.slot].spec, d.spec) ? ' (unsaved)' : ''}
+            {designName(d.slot)}{drafts[d.slot] && !same(drafts[d.slot].spec, d.spec) ? ' (unsaved)' : ''}
           </button>
         ))}
       </div>

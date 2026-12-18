@@ -37,6 +37,10 @@ export type DesignSpec = z.infer<typeof designSpecSchema>;
 
 export type Issue = { level: 'error' | 'warning'; code: string; message: string };
 
+/** Designs 1 to 3 are made from feedback. This one holds a photo the employee uploaded for the back. */
+export const PHOTO_SLOT = 4;
+export const designName = (slot: number) => (slot === PHOTO_SLOT ? 'Own photo' : `Design ${slot}`);
+
 export const DEFAULT_COLOURS: DesignSpec['colours'] = {
   onDark: { ink: '#f4f8ff', accent: '#a9dcff' },
   onLight: { ink: '#0b1d3a', accent: '#1f6fb5' },

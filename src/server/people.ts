@@ -1,6 +1,8 @@
+import { PHOTO_SLOT } from '@/lib/design-spec';
 import { log, type Actor } from './activity';
 import { db, Prisma, type Db, type Tx } from './db';
 import { AppError } from './errors';
+import { filesOf, forget } from './photos';
 import { getSetting } from './settings';
 import { employeeSnapshot } from './teams';
 
@@ -56,7 +58,7 @@ export async function resetImpact(rawIds: string[], mode: ResetMode) {
  * so that feedback stays until nobody depends on it any more.
  */
 export async function resetPeople(actor: Actor, rawIds: string[], mode: ResetMode) {
-  return db.$transaction(async (tx) => {
+  const { count, photos } = await db.$transaction(async (tx) => {
     const before = await load(tx, rawIds);
     // Same order as everywhere else: chains first, then people. Read again once nothing can move.
     if (before.chains.length) await tx.$queryRaw`SELECT id FROM "Chain" WHERE id IN (${Prisma.join(before.chains.map((c) => c.id))}) ORDER BY id FOR UPDATE`;
@@ -75,6 +77,8 @@ export async function resetPeople(actor: Actor, rawIds: string[], mode: ResetMod
     await tx.exportItem.deleteMany({ where: items });
     await tx.exportBatch.deleteMany({ where: { id: { in: batches }, items: { none: {} } } });
     await tx.shirtOrder.deleteMany({ where: { employeeId: { in: ids } } });
+    // Photos they uploaded go for good once the transaction is through.
+    const photos = await filesOf(tx, { design: { slot: PHOTO_SLOT, set: { employeeId: { in: ids } } } });
     await tx.designSet.deleteMany({ where: { employeeId: { in: ids } } });
 
     // Accounts. An admin keeps admin access and only loses the employee side.
@@ -123,8 +127,10 @@ export async function resetPeople(actor: Actor, rawIds: string[], mode: ResetMod
     }
     // Shells whose last tie has just gone.
     if (mode === 'delete') await tx.employee.deleteMany({ where: { deletedAt: { not: null }, ...untied } });
-    return people.length;
+    return { count: people.length, photos };
   }, { timeout: 60_000 });
+  await forget(photos).catch((error) => console.error('[people] photo files could not all be removed', error));
+  return count;
 }
 
 const untied = { turnsGiven: { none: {} }, turnsReceived: { none: {} }, feedbackGiven: { none: {} }, feedbackReceived: { none: {} } };

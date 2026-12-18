@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { HEX, contrast } from './colour';
+import { HEX, TEXT_COLOUR, contrast } from './colour';
 import { designTemplateSchema, frontTemplateSchema, ORIGINAL_FRONT, ORIGINAL_TEMPLATES } from './design-defaults';
 import { SITE_SHIRT } from './garment';
 
@@ -20,7 +20,7 @@ export const questionSchema = z
   .refine((q) => q.minChars < q.maxChars, 'The minimum length must be below the maximum');
 export type Question = z.infer<typeof questionSchema>;
 
-export const TEXT_COLOUR = '#eaf4ff';
+export { TEXT_COLOUR };
 
 /** The welcome text until an admin writes their own. With the other method, people write to several teammates. */
 const WELCOME = 'Tell one teammate what they do brilliantly. Someone is doing the same for you, and their words become your T-shirt.';
@@ -124,6 +124,8 @@ export const settingsSchemas = {
       designOpen: z.boolean().default(true),
       colourOpen: z.boolean().default(true),
       typeOpen: z.boolean().default(true),
+      // Whether employees may print a photo of their own on the back instead of a feedback design.
+      photo: z.boolean().default(true),
     })
     .refine((c) => c.designOpen || c.slot, 'Choose a default design before you fix it for everyone.')
     .refine((c) => c.colourOpen || c.colourId, 'Choose a default colour before you fix it for everyone.')

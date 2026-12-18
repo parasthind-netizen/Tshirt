@@ -33,8 +33,8 @@ async function gathering(employeeId: string, teamId: string, timezone: string) {
  * chooses their own teammates, and only once enough of them have written.
  */
 export async function portalState(employeeId: string) {
-  const [event, { kind }, employee] = await Promise.all([
-    getSetting('event'), getSetting('method'),
+  const [event, { kind }, choice, employee] = await Promise.all([
+    getSetting('event'), getSetting('method'), getSetting('shirtChoice'),
     db.employee.findUniqueOrThrow({
       where: { id: employeeId },
       include: {
@@ -58,6 +58,8 @@ export async function portalState(employeeId: string) {
     turn: turn && { ...turn, questions: parseQuestions(turn.chain.questions) },
     designs: released ? released.designs.filter((d) => d.approvedRevision).map((d) => ({ slot: d.slot, revisionId: d.approvedRevision!.id })) : null,
     window: selectionWindow({ deadline: event.selectionDeadline, reopened: released?.selectionReopened ?? false, status: order?.status }),
+    /** Whether they may print a photo of their own instead. */
+    photo: choice.photo && choice.designOpen,
   };
 }
 export type PortalState = Awaited<ReturnType<typeof portalState>>;

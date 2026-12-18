@@ -6,6 +6,7 @@ import { OpenLetters, SealedLetters } from '@/components/portal/letters';
 import { Orbit } from '@/components/portal/orbit';
 import { ShirtSlot } from '@/components/shirt/stage-host';
 import { formatWhen } from '@/lib/dates';
+import { PHOTO_SLOT } from '@/lib/design-spec';
 import { shirtChoices, STATUS_LABEL } from '@/server/orders';
 import { people, type NoteState } from '@/server/notes';
 import { portalState, shirtArt, type PortalState } from '@/server/portal';
@@ -45,14 +46,14 @@ function hero(s: PortalState, first: string): Hero {
   }
   if (s.current && s.order) {
     return {
-      title: 'Great pick', lead: `Design ${s.current.designSlot}, size ${s.current.size}, ${s.current.colourName}.`, words: `Made for ${first}`,
+      title: 'Great pick', lead: `${s.current.designSlot === PHOTO_SLOT ? 'Your photo' : `Design ${s.current.designSlot}`}, size ${s.current.size}, ${s.current.colourName}.`, words: `Made for ${first}`,
       body: `Order ${s.order.reference} is ${STATUS_LABEL[s.order.status].toLowerCase()}.${s.window.open ? ` You can still change it${closes}.` : ''}`,
       action: <><Go href="/portal/reveal">Watch the reveal</Go>{s.window.open && <Link className="btn btn-quiet btn-hero" href="/portal/designs">Change my choice</Link>}</>,
     };
   }
   if (s.designs) {
     return {
-      title: 'Pick your shirt', lead: 'Your three designs are ready.', words: 'Pick one of three', body: s.window.open ? `Choose one${closes || ' when you’re ready'}.` : s.window.reason,
+      title: 'Pick your shirt', lead: 'Your three designs are ready.', words: 'Pick one of three', body: s.window.open ? `Choose one${s.photo ? ', or print a photo of your own' : ''}${closes || ' when you’re ready'}.` : s.window.reason,
       action: s.window.open ? <Go href="/portal/designs">See my designs</Go> : undefined,
     };
   }

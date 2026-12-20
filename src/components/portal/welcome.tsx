@@ -8,6 +8,7 @@ import { Doll } from './doll';
 import { House } from './house';
 import { useMusic } from './music';
 import { hasEntered, rememberEntered } from './entered';
+import { begun, Say, spotFor, timeline, type Spot } from './say';
 import { allowSound, useVoice } from './voice';
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -36,17 +37,72 @@ export function Welcome({ logo, nameWithLogo, company, title, heading, body, gre
   const [voice] = useState(current);
   const [show, setShow] = useState(false);
   const [act, setAct] = useState<Act>('load');
-  const [caption, setCaption] = useState(false);
+  // Her words beside her while she says them: how far she has got, and where the bubble sits.
+  const [talk, setTalk] = useState<{ voiced: boolean; done: boolean } | null>(null);
+  const [heard, setHeard] = useState(0);
+  const [spot, setSpot] = useState<Spot | null>(null);
+  const frame = useRef<HTMLDivElement>(null);
   const { start, available } = useMusic();
-  const { face, speaking, loaded, speak, stop } = useVoice(show ? voice : null);
+  const { face, speaking, loaded, speak, stop, clock } = useVoice(show ? voice : null);
   const hello = greetingLines(greeting, { first_name: name, company_name: firstWord(company), event_title: title });
   const words = hello.join(' ');
+  const paragraphs = hello.map((p) => p.split(/\s+/).filter(Boolean));
+  const count = paragraphs.flat().length;
   const hasDoll = hello.length > 0;
   // The entrance reads these when it needs them, so a change never restarts it. Muting the music does not silence her.
-  const now = useRef({ voice, words });
+  const now = useRef({ voice, words, paragraphs });
   useEffect(() => {
-    now.current = { voice, words };
+    now.current = { voice, words, paragraphs };
   });
+
+  /** She says her greeting, with her words beside her. Without sound, they are shown for as long as they take to read. */
+  const say = useCallback(async (gone: () => boolean = () => false) => {
+    if (now.current.voice) {
+      setTalk({ voiced: true, done: false });
+      if (await speak()) {
+        setTalk({ voiced: true, done: true });
+        await wait(900);
+        setTalk(null);
+        return;
+      }
+    }
+    if (gone()) return setTalk(null);
+    setTalk({ voiced: false, done: false });
+    await wait(Math.max(4500, now.current.words.split(' ').length * 340));
+    setTalk(null);
+  }, [speak]);
+
+  // The bubble follows her voice, word by word, and keeps beside her when the window changes.
+  useEffect(() => {
+    if (!talk) return;
+    const place = () => frame.current && actor.current && setSpot(spotFor(actor.current.getBoundingClientRect(), frame.current.getBoundingClientRect(), now.current.paragraphs.map((p) => p.join(' '))));
+    place();
+    addEventListener('resize', place);
+    if (talk.done) {
+      setHeard(Number.MAX_SAFE_INTEGER);
+      return () => removeEventListener('resize', place);
+    }
+    const t0 = performance.now();
+    let times: number[][] | null = null;
+    let frameId = 0;
+    const tick = () => {
+      const { paragraphs: words } = now.current;
+      if (talk.voiced) {
+        const c = clock();
+        if (!times && c.length > 0) times = timeline(words, c.quiet, c.length);
+        setHeard(times ? begun(times, c.at) : 0);
+      } else {
+        times ??= timeline(words);
+        setHeard(begun(times, (performance.now() - t0) / 1000));
+      }
+      frameId = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => {
+      cancelAnimationFrame(frameId);
+      removeEventListener('resize', place);
+    };
+  }, [talk, clock]);
 
   // Before paint, so the page never flashes first.
   useLayoutEffect(() => {
@@ -96,14 +152,7 @@ export function Welcome({ logo, nameWithLogo, company, title, heading, body, gre
       el.style.transform = path[path.length - 1];
       await run.finished.catch(() => {});
     };
-    /** Without sound, her words are shown for as long as they take to read. */
-    const greet = async () => {
-      if (now.current.voice && (await speak())) return;
-      if (gone) return;
-      setCaption(true);
-      await wait(Math.max(4500, now.current.words.split(' ').length * 340));
-      setCaption(false);
-    };
+    const greet = () => say(() => gone);
     const everything = async () => {
       const pictures = [...(ref.current?.querySelectorAll('img') ?? [])].map((img) => img.decode().catch(() => {}));
       const page = document.readyState === 'complete' ? null : new Promise((resolve) => window.addEventListener('load', resolve, { once: true }));
@@ -156,7 +205,7 @@ export function Welcome({ logo, nameWithLogo, company, title, heading, body, gre
     };
     void play();
     return () => void (gone = true);
-  }, [show, hasDoll, at, loaded, speak]);
+  }, [show, hasDoll, at, loaded, say]);
 
   const blurred = show && ['knock', 'door', 'run', 'speak'].includes(act);
   useEffect(() => {
@@ -183,6 +232,7 @@ export function Welcome({ logo, nameWithLogo, company, title, heading, body, gre
     left.current = true;
     rememberEntered();
     stop();
+    setTalk(null);
     if (withMusic) start();
     ref.current?.close();
     setShow(false);
@@ -197,7 +247,7 @@ export function Welcome({ logo, nameWithLogo, company, title, heading, body, gre
   const pose = act === 'run' ? 'run' : act === 'aside' ? 'left' : act === 'done' ? 'happy' : undefined;
   return (
     <dialog ref={ref} data-act={hasDoll ? act : 'done'} onClose={() => enter(false)} onClick={knock} onKeyDown={(e) => e.key !== 'Escape' && e.key !== 'Tab' && knock()} aria-labelledby="welcome-title" aria-describedby={hasDoll ? 'welcome-words' : undefined} className={`welcome m-0 h-dvh max-h-none w-screen max-w-none overflow-x-hidden bg-transparent text-ink backdrop:!bg-transparent backdrop:!backdrop-blur-none ${open ? 'overflow-y-auto' : 'overflow-y-hidden'}`}>
-      <div className="relative min-h-full">
+      <div ref={frame} className="relative min-h-full">
         <div className="mx-auto flex min-h-dvh max-w-[112rem] flex-col px-5 py-4 sm:px-8 lg:py-6">
           <Brand full logo={logo} name={nameWithLogo} company={company} className="h-9" />
           {hasDoll && <p id="welcome-words" className="sr-only">{words}</p>}
@@ -209,7 +259,7 @@ export function Welcome({ logo, nameWithLogo, company, title, heading, body, gre
             </div>
             {hasDoll && (
               <div ref={place} inert={!open} className="relative z-20 col-start-1 mt-4 aspect-[320/420] h-40 sm:h-56 wide:row-span-2 wide:row-start-1 wide:mt-0 wide:h-[clamp(9rem,calc(80svh-8rem),27rem)] wide:self-center wide:justify-self-center">
-                <div ref={actor} className="doll-actor" onClick={() => open && !speaking && void speak()}><Doll ref={face} speaking={speaking} pose={pose} /></div>
+                <div ref={actor} className="doll-actor" onClick={() => open && !speaking && !talk && void say()}><Doll ref={face} speaking={speaking} pose={pose} /></div>
               </div>
             )}
             <div inert={!open} className={`mt-4 flex justify-center gap-2 max-sm:[&>.btn]:min-h-12 max-sm:[&>.btn]:px-4 max-sm:[&>.btn]:text-base sm:mt-6 sm:gap-3 ${hasDoll ? 'col-start-2 max-sm:flex-col max-sm:[&>.btn]:whitespace-normal max-sm:[&>.btn]:leading-tight sm:flex-wrap' : 'flex-wrap'}`}>
@@ -227,7 +277,7 @@ export function Welcome({ logo, nameWithLogo, company, title, heading, body, gre
               {act === 'load' && <p role="status" className="absolute left-1/2 top-[calc(55svh+2.75rem)] -translate-x-1/2 whitespace-nowrap text-[1.05rem] text-muted">Getting ready…</p>}
               {act === 'knock' && <button type="button" autoFocus className="btn btn-primary btn-hero pulse-ring pointer-events-auto absolute left-1/2 top-[calc(55svh+2rem)] -translate-x-1/2">Knock on the door</button>}
             </div>
-            {caption && <p className="doll-caption rise" aria-hidden>{words}</p>}
+            {talk && spot && <Say paragraphs={paragraphs} at={heard} spot={spot} live={talk.voiced && speaking} done={talk.done} key={talk.voiced ? 'voiced' : 'quiet'} />}
           </>
         )}
       </div>

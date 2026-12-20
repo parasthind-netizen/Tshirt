@@ -581,7 +581,15 @@ try {
       const d = el.getBoundingClientRect();
       return Math.abs(d.left + d.width / 2 - innerWidth / 2) < 12 && d.top >= 0 && d.bottom <= innerHeight + 1 && d.height > Math.min(innerHeight * 0.7, innerWidth);
     });
+    // Her words beside her, lighting up as she says them, fully on screen.
+    await hello.page.waitForTimeout(1200);
+    const bubble = await hello.page.locator('.say').evaluate((el) => {
+      const b = el.getBoundingClientRect();
+      return { inside: b.left >= 0 && b.right <= innerWidth + 1 && b.top >= 0 && b.bottom <= innerHeight + 1, lit: el.querySelectorAll('.said, .saying').length, faint: el.querySelectorAll('.coming').length };
+    }).catch(() => null);
     if (width === 1440) await shot(hello.page, '15a-doll-middle', false);
+    if (width === 390 || width === 844) await shot(hello.page, `15a-doll-words-${width}`, false);
+    ok(bubble?.inside && bubble.lit > 0 && bubble.faint > 0, `her words show beside her as she says them, on screen at ${width} × ${height}`);
     await seated(hello.page);
     await hello.page.waitForTimeout(2800);
     await shot(hello.page, `15b-welcome-${width}`, false);
@@ -607,7 +615,10 @@ try {
   ok((await again.page.getByRole('button', { name: /greeting/i }).count()) === 0, 'no speaker button sits on her');
   await again.page.locator('.doll').click();
   await until('her greeting again', async () => (await heard(again.page)) === 2);
-  ok(true, 'a tap on her plays it again');
+  await again.page.locator('.say').waitFor();
+  await again.page.waitForTimeout(1500);
+  await shot(again.page, '15e-doll-words-again', false);
+  ok(true, 'a tap on her plays it again, with her words beside her');
   await again.page.getByRole('button', { name: 'Enter event' }).click();
   await again.page.locator('dialog.welcome').waitFor({ state: 'detached' });
   for (const path of ['/portal', '/portal/designs']) {

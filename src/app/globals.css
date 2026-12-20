@@ -150,7 +150,38 @@
 .welcome:not([data-act='load'], [data-act='knock']) .house-door { transform: scaleX(0.16) skewY(-9deg); }
 
 .doll-actor { position: absolute; left: 0; top: 0; height: min(78svh, 112vw); aspect-ratio: 320 / 420; transform-origin: 0 0; opacity: 0; }
-.doll-caption { position: absolute; z-index: 30; left: 50%; top: calc(100svh - 1.25rem); translate: -50% -100%; width: min(34rem, calc(100vw - 2rem)); padding: 0.8rem 1.1rem; border-radius: 18px; text-align: center; font-weight: 650; background: var(--ink); color: var(--bg); box-shadow: 0 24px 60px -24px rgb(0 0 0 / 0.8); }
+.doll-caption { position: absolute; z-index: 30; }
+/* Her words in a speech bubble beside her. The words are all there, faint, and light up as she says them. */
+.say { padding: 1.05rem 1.3rem 1.15rem; border-radius: 26px; color: var(--bg); text-align: left; background: linear-gradient(160deg, #fff 30%, color-mix(in srgb, var(--accent) 30%, white)); box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, transparent), 0 0 46px -8px color-mix(in srgb, var(--accent) 70%, transparent), 0 30px 60px -26px rgb(0 0 0 / 0.8); animation: say-in 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.25) both; }
+.say::after { content: ''; position: absolute; width: 1.4rem; height: 1.4rem; background: color-mix(in srgb, var(--accent) 12%, white); rotate: 45deg; border-radius: 0 0 0 5px; box-shadow: -1.5px 1.5px 0 0 color-mix(in srgb, var(--accent) 60%, transparent); }
+.say[data-side='right'] { transform-origin: 0 2.6rem; }
+.say[data-side='right']::after { left: -0.6rem; top: 2rem; }
+.say[data-side='above'] { translate: 0 -100%; transform-origin: 50% 100%; }
+.say[data-side='above']::after { left: calc(50% - 0.7rem); bottom: -0.6rem; rotate: -45deg; }
+.say[data-side='below'] { transform-origin: 50% 0; }
+.say[data-side='foot'] { translate: 0 -100%; transform-origin: 50% 100%; max-height: calc(100svh - 28px); }
+.say[data-side='foot']::after { left: calc(50% - 0.7rem); top: -0.6rem; rotate: 135deg; }
+.say[data-side='foot'] .say-lead { font-size: 1.15rem; }
+.say[data-side='foot'] .say-rest { font-size: 0.95rem; }
+.say[data-side='below']::after { left: calc(50% - 0.7rem); top: -0.6rem; rotate: 135deg; }
+.say p { position: relative; z-index: 1; }
+.say-lead { padding-right: 1.6rem; font-weight: 850; font-size: clamp(1.25rem, 1.02rem + 0.95vw, 1.85rem); line-height: 1.2; letter-spacing: -0.01em; }
+.say-rest { margin-top: 0.55rem; font-weight: 620; font-size: clamp(1rem, 0.92rem + 0.35vw, 1.2rem); line-height: 1.45; }
+.say-long .say-lead { font-size: clamp(1.1rem, 1rem + 0.5vw, 1.3rem); }
+.say-long .say-rest { font-size: 0.95rem; line-height: 1.4; }
+.say .w { white-space: nowrap; border-radius: 6px; transition: opacity 0.25s ease, color 0.25s ease, background-color 0.25s ease, box-shadow 0.25s ease; }
+.say .coming { opacity: 0.28; }
+.say .saying { background: color-mix(in srgb, var(--accent) 45%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+.say-done { animation: say-out 0.8s ease 0.1s both; }
+.say-wave { position: absolute; z-index: 1; right: 0.9rem; top: 0.85rem; display: flex; align-items: flex-end; gap: 2px; height: 0.9rem; }
+.say-wave i { width: 3px; height: 30%; border-radius: 2px; background: color-mix(in srgb, var(--bg) 70%, var(--accent)); opacity: 0.5; }
+.say-wave.on i { opacity: 1; animation: say-wave 0.9s ease-in-out infinite; }
+.say-wave.on i:nth-child(2) { animation-delay: -0.3s; }
+.say-wave.on i:nth-child(3) { animation-delay: -0.6s; }
+.say-wave.on i:nth-child(4) { animation-delay: -0.15s; }
+@keyframes say-in { from { opacity: 0; scale: 0.6; } }
+@keyframes say-out { to { opacity: 0; scale: 0.92; } }
+@keyframes say-wave { 0%, 100% { height: 25%; } 50% { height: 100%; } }
 
 .doll { display: block; overflow: visible; transition: rotate 0.3s ease; }
 .doll-arm { transform-origin: 124px 250px; }

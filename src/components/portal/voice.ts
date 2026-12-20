@@ -96,6 +96,11 @@ export function useVoice(src: string | null) {
     return el.play().then(() => end, () => false as const);
   }, []);
   const loaded = useCallback(() => loading.current, []);
+  /** How far she is into the greeting, in seconds, and how long it is. Captions follow it. */
+  const clock = useCallback(() => {
+    const el = sound();
+    return { at: el.currentTime, length: Number.isFinite(el.duration) ? el.duration : 0, quiet: loudness.current };
+  }, []);
 
-  return { face, speaking, loaded, speak, stop };
+  return { face, speaking, loaded, speak, stop, clock };
 }

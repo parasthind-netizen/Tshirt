@@ -1,7 +1,7 @@
 import { strFromU8, unzipSync } from 'fflate';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { PHOTO_SLOT, type DesignSpec } from '@/lib/design-spec';
+import { OWN_SLOT, PHOTO_SLOT, type DesignSpec } from '@/lib/design-spec';
 import { contrast } from '@/lib/colour';
 import { accentReadable, emailColours, THEMES, themeColours, themeFromPixels } from '@/lib/theme';
 import { db } from '@/server/db';
@@ -10,7 +10,7 @@ import * as exportsService from '@/server/exports';
 import * as notes from '@/server/notes';
 import * as orders from '@/server/orders';
 import { resetPeople } from '@/server/people';
-import { filesOf, readPhoto, removePhoto, uploadPhoto } from '@/server/photos';
+import { filesOf, ownDraft, previewOwn, readOwn, readPhoto, removeExtra, removePhoto, saveOwn, uploadOwnImage, uploadPhoto } from '@/server/photos';
 import { portalState } from '@/server/portal';
 import { getSetting, updateSetting } from '@/server/settings';
 import { readAsset, store } from '@/server/storage';
@@ -283,5 +283,58 @@ describe('the doll’s greeting', () => {
     const [a, b] = [spokenLines(event, 'Meera Joshi', others), spokenLines(event, 'Isha Nair', others)];
     expect(a[1].key).toBe(b[1].key);
     expect(a[0].key).not.toBe(b[0].key);
+  });
+});
+
+describe('a design of their own', () => {
+  const isha = () => people[3];
+  const own = () => db.design.findFirst({ where: { slot: OWN_SLOT, set: { employeeId: isha().employeeId } }, include: { currentRevision: true } });
+
+  it('needs words or an image, kept short, and an image that is really theirs', async () => {
+    expect(() => readOwn(isha().employeeId, { headline: '  ' })).toThrow(/main line, or add an image/);
+    expect(() => readOwn(isha().employeeId, { headline: 'x'.repeat(61) })).toThrow(/under 60/);
+    expect(() => readOwn(isha().employeeId, { headline: 'Hi', support: 'y'.repeat(141) })).toThrow(/under 140/);
+    expect(() => readOwn(isha().employeeId, { headline: 'Hi', imageId: 'someone-elses', token: 'guess' })).toThrow(/Upload your image again/);
+    expect(readOwn(isha().employeeId, { style: 'nonsense', headline: '  Team   player ' })).toEqual({ style: 'quote', headline: 'Team player', support: '', imageId: null });
+  });
+
+  it('prints their words in the style they pick, with the locked logo and colours', async () => {
+    const preview = await previewOwn(isha(), { style: 'stack', headline: 'Bug hunter', support: 'Finds it before it finds you' }, 'colour_navy');
+    expect(preview.problems).toEqual([]);
+    expect(preview.back).toMatch(/^data:image\/webp;base64,/);
+    await saveOwn(isha(), { style: 'stack', headline: 'Bug hunter', support: 'Finds it before it finds you' });
+    const d = (await own())!;
+    const spec = d.currentRevision!.spec as DesignSpec;
+    const { design1 } = await getSetting('designDefaults');
+    expect(spec).toMatchObject({ layout: 'stack', text: { headline: 'Bug hunter', support: 'Finds it before it finds you' }, colours: design1.colours });
+    expect(d.approvedRevisionId).toBe(d.currentRevisionId);
+    const one = await db.design.findFirstOrThrow({ where: { slot: 1, set: { employeeId: isha().employeeId } }, include: { currentRevision: true } });
+    expect(d.currentRevision!.frontDarkId).toBe(one.currentRevision!.frontDarkId);
+    expect((await portalState(isha().employeeId)).designs!.some((x) => x.slot === OWN_SLOT)).toBe(true);
+    expect(await ownDraft(isha().employeeId)).toMatchObject({ style: 'stack', headline: 'Bug hunter', imageId: null });
+  });
+
+  it('puts their image on top with the words under it', async () => {
+    const image = await uploadOwnImage(isha(), await phonePhoto(3000, 2000, { r: 240, g: 160, b: 30 }));
+    await saveOwn(isha(), { headline: 'Team day', support: '', ...image });
+    const d = (await own())!;
+    const spec = d.currentRevision!.spec as DesignSpec;
+    expect(spec).toMatchObject({ layout: 'poster', backArtwork: { onDarkId: image.imageId } });
+    expect((await readAsset(d.currentRevision!.backDarkId)).body.toString()).toContain('<image');
+    expect(await ownDraft(isha().employeeId)).toMatchObject({ imageId: image.imageId, token: image.token });
+    // Words that the fonts cannot print are stopped before they reach the shirt.
+    await expect(saveOwn(isha(), { headline: 'Party 🎉' })).rejects.toThrow(/cannot be printed yet/);
+  });
+
+  it('is ordered like any design, and follows the switch', async () => {
+    const d = (await own())!;
+    await orders.submitSelection(isha(), { ...pick, designRevisionId: d.approvedRevisionId! });
+    const chose = await db.activity.findFirstOrThrow({ where: { employeeId: isha().employeeId, action: 'order.submitted' } });
+    expect(chose.summary).toMatch(/^Chose Own design, /);
+    await expect(removeExtra(isha(), isha().employeeId, 'employee', 'own')).rejects.toThrow(/Your order has this design\. Choose one of your other designs/);
+    await updateSetting(admin, 'shirtChoice', { own: false });
+    await expect(saveOwn(isha(), { headline: 'Again' })).rejects.toThrow(/switched off making your own design/);
+    await expect(orders.submitSelection(isha(), { ...pick, sizeId: 'size_l', designRevisionId: d.approvedRevisionId! })).rejects.toThrow(/switched making your own design off/);
+    await updateSetting(admin, 'shirtChoice', { own: true });
   });
 });

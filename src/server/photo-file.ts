@@ -53,6 +53,19 @@ export async function wordsSpec(text: string, by: string, name: string): Promise
   };
 }
 
+/** What someone puts on a design of their own. Only these can change: the logo, colours and lettering stay as set. */
+export type OwnDesign = { style: 'quote' | 'stack' | 'badge'; headline: string; support: string; imageId: string | null };
+export const OWN_STYLES = { quote: 'Bold quote', stack: 'Stacked', badge: 'Badge' } as const;
+
+/** A design of their own: their words in the chosen style, or their image with the words under it. */
+export async function ownSpec(own: OwnDesign): Promise<DesignSpec> {
+  const { front, design1 } = await getSetting('designDefaults');
+  return {
+    layout: own.imageId ? 'poster' : own.style, font: 'display', symbol: null, text: { headline: own.headline, support: own.support, footer: '' }, colours: design1.colours,
+    placement: { xIn: 0, yIn: 0, scale: 1 }, backArtwork: own.imageId ? { onDarkId: own.imageId, onLightId: own.imageId } : null, photoBy: null, wordsBy: null, ...frontSpec(front),
+  };
+}
+
 /** Reads, cleans and keeps a photo. The same picture uploaded twice is kept once. */
 export async function storePhoto(body: Buffer) {
   const photo = await readPhoto(body);

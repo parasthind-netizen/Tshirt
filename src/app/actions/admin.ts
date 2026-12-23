@@ -21,7 +21,7 @@ import { requestExport } from '@/server/exports';
 import { notesAbout } from '@/server/notes';
 import * as orders from '@/server/orders';
 import * as people from '@/server/people';
-import { removePhoto } from '@/server/photos';
+import { removeExtra } from '@/server/photos';
 import * as roster from '@/server/roster';
 import { asAdmin, str, strs } from '@/server/session';
 import { getSetting, updateSetting } from '@/server/settings';
@@ -174,10 +174,10 @@ export async function saveDesign(designId: string, spec: unknown, expectedRevisi
 export async function getApprovalImpact(setId: string) {
   return asAdmin(() => designs.approvalImpact(str(setId)));
 }
-/** Takes away a photo an employee uploaded for their shirt, for example one that should not be printed. */
-export async function removeEmployeePhoto(employeeId: string) {
+/** Takes away a photo or a design an employee made for their shirt, for example one that should not be printed. */
+export async function removeEmployeePhoto(employeeId: string, kind: 'photo' | 'own' = 'photo') {
   return asAdmin(async (actor) => {
-    if (!(await removePhoto(actor, str(employeeId), 'admin'))) throw new AppError('They have no photo to remove.');
+    if (!(await removeExtra(actor, str(employeeId), 'admin', kind === 'own' ? 'own' : 'photo'))) throw new AppError(`They have no ${kind === 'own' ? 'design of their own' : 'photo'} to remove.`);
   });
 }
 export async function approveSet(setId: string, seen: string[]) {

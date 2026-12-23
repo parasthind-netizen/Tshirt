@@ -130,6 +130,8 @@ export const settingsSchemas = {
       ownPhoto: z.boolean().default(false),
       // Whether employees may print the words one teammate wrote them, as written. Only where everybody picks teammates.
       words: z.boolean().default(true),
+      // Whether employees may make a design of their own, with their own text and image. The logo and colours stay fixed.
+      own: z.boolean().default(true),
     })
     .refine((c) => c.designOpen || c.slot, 'Choose a default design before you fix it for everyone.')
     .refine((c) => c.colourOpen || c.colourId, 'Choose a default colour before you fix it for everyone.')

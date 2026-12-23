@@ -1,13 +1,16 @@
-import { PHOTO_SLOT, WORDS_SLOT, type Issue } from '@/lib/design-spec';
+import { OWN_SLOT, PHOTO_SLOT, WORDS_SLOT, designSpecSchema, type Issue } from '@/lib/design-spec';
+import { composeMockup } from './art/mockup';
+import { renderDesign } from './art/render';
+import { keyedHash, safeEqual } from './crypto';
 import { log, type Actor } from './activity';
 import { wordsOf } from './answers';
 import { db, type Db } from './db';
-import { addRevision, freeze } from './designs';
+import { addRevision, freeze, renderContext } from './designs';
 import { firstName } from './email';
 import { AppError } from './errors';
 import { notesAbout } from './notes';
 import { selectionWindow } from './orders';
-import { filesOf, forget, photoSpec, prune, storePhoto, wordsSpec } from './photo-file';
+import { filesOf, forget, OWN_STYLES, ownSpec, photoSpec, prune, storePhoto, wordsSpec, type OwnDesign } from './photo-file';
 import { rateLimit } from './rate';
 import { getSetting } from './settings';
 
@@ -18,17 +21,18 @@ export { filesOf, forget, readPhoto } from './photo-file';
  * and the words one teammate wrote them, as written (design 99). Only the employee and admins see them, and the printer
  * gets them in the print files like any other design.
  */
-type Extra = 'photo' | 'words';
-const SLOT: Record<Extra, number> = { photo: PHOTO_SLOT, words: WORDS_SLOT };
+type Extra = 'photo' | 'words' | 'own';
+const SLOT: Record<Extra, number> = { photo: PHOTO_SLOT, words: WORDS_SLOT, own: OWN_SLOT };
 
 /** Their released designs, if they may add or take away this kind of choice right now. */
 async function openSet(client: Db, employeeId: string, extra: Extra) {
   const set = await client.designSet.findUnique({ where: { employeeId }, include: { designs: true, employee: { include: { order: true } } } });
-  if (set?.status !== 'RELEASED') throw new AppError(`Your designs are not ready yet. You can add ${extra === 'photo' ? 'a photo' : 'a teammate’s words'} once they are.`);
+  if (set?.status !== 'RELEASED') throw new AppError(`Your designs are not ready yet. You can add ${extra === 'photo' ? 'a photo' : extra === 'own' ? 'a design of your own' : 'a teammate’s words'} once they are.`);
   const [choice, event] = [await getSetting('shirtChoice', client), await getSetting('event', client)];
   if (extra === 'photo' && (!choice.photo || !choice.ownPhoto || !choice.designOpen)) throw new AppError('The event team has switched off uploading your own photo.');
   // Only where people read what teammates wrote to them. In a chain, the words stay with their writer.
   if (extra === 'words' && (!choice.words || !choice.designOpen || set.chainId || set.feedbackId)) throw new AppError('The event team has switched off printing a teammate’s words.');
+  if (extra === 'own' && (!choice.own || !choice.designOpen)) throw new AppError('The event team has switched off making your own design.');
   const window = selectionWindow({ deadline: event.selectionDeadline, reopened: set.selectionReopened, status: set.employee.order?.status });
   if (!window.open) throw new AppError(window.reason!);
   return set;
@@ -92,7 +96,7 @@ export async function chooseWords(user: Employee, authorId: string) {
  * an earlier version of their order had stays on record for that order, but is no longer on offer.
  */
 export async function removeExtra(actor: Actor, employeeId: string, by: 'employee' | 'admin', extra: Extra = 'photo') {
-  const what = extra === 'photo' ? 'photo' : 'teammate’s words';
+  const what = extra === 'photo' ? 'photo' : extra === 'own' ? 'design of their own' : 'teammate’s words';
   const removed = await db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "DesignSet" WHERE "employeeId" = ${employeeId} FOR UPDATE`;
     const set = by === 'employee' ? await openSet(tx, employeeId, extra) : await tx.designSet.findUnique({ where: { employeeId }, include: { designs: true } });
@@ -102,7 +106,7 @@ export async function removeExtra(actor: Actor, employeeId: string, by: 'employe
     const now = ordered.find((r) => r.number === r.order.currentRevision);
     if (now) {
       throw new AppError(by === 'employee'
-        ? `Your order has this ${what}. Choose one of your designs and submit it first, then remove it.`
+        ? `Your order has this ${extra === 'own' ? 'design' : what}. Choose one of your other designs and submit it first, then remove it.`
         : `Order ${now.order.reference} has this ${what}. Reopen their selection so they can choose another design, then remove it.`);
     }
     const unused = { designId: design.id, orderRevisions: { none: {} } };
@@ -120,3 +124,73 @@ export async function removeExtra(actor: Actor, employeeId: string, by: 'employe
 }
 
 export const removePhoto = (actor: Actor, employeeId: string, by: 'employee' | 'admin') => removeExtra(actor, employeeId, by, 'photo');
+
+// ── A design of their own ──
+
+/** Proof that an image was uploaded by this person, so that nobody can put another's picture on their shirt. */
+const imageToken = (employeeId: string, imageId: string) => keyedHash('own-image', `${employeeId}:${imageId}`);
+
+/** What came from the browser, checked. With an image the words are up to them; without one there must be a main line. */
+export function readOwn(employeeId: string, raw: { style?: unknown; headline?: unknown; support?: unknown; imageId?: unknown; token?: unknown }): OwnDesign {
+  const text = (v: unknown, max: number, what: string) => {
+    const t = (typeof v === 'string' ? v : '').normalize('NFC').replace(/\s+/g, ' ').trim();
+    if ([...t].length > max) throw new AppError(`Keep the ${what} under ${max} characters.`);
+    return t;
+  };
+  const style = typeof raw.style === 'string' && raw.style in OWN_STYLES ? (raw.style as OwnDesign['style']) : 'quote';
+  const headline = text(raw.headline, 60, 'main line');
+  const support = text(raw.support, 140, 'smaller line');
+  let imageId: string | null = null;
+  if (raw.imageId) {
+    if (typeof raw.imageId !== 'string' || typeof raw.token !== 'string' || !safeEqual(raw.token, imageToken(employeeId, raw.imageId))) throw new AppError('Upload your image again.');
+    imageId = raw.imageId;
+  }
+  if (!imageId && !headline) throw new AppError('Write a main line, or add an image.');
+  return { style, headline, support, imageId };
+}
+
+/** Keeps an image for their own design, and gives back the proof that it is theirs. */
+export async function uploadOwnImage(user: Employee, body: Buffer) {
+  await openSet(db, user.employeeId, 'own');
+  await rateLimit(`own-image:${user.employeeId}`, 20, 60, 'You have uploaded a lot of images in a short time. Wait a little and try again.');
+  const asset = await storePhoto(body);
+  const small = (asset.width ?? 0) / 11 < 150;
+  return { imageId: asset.id, token: imageToken(user.employeeId, asset.id), warning: small ? 'This image is quite small, so it may print a little soft. A larger one looks sharper.' : null };
+}
+
+/** Their design as it would print, on a shirt of the colour they look at, front and back. Nothing is kept. */
+export async function previewOwn(user: Employee, raw: Parameters<typeof readOwn>[1], colourId: string) {
+  await openSet(db, user.employeeId, 'own');
+  await rateLimit(`own-preview:${user.employeeId}`, 400, 10, 'Too many changes in a short time. Wait a moment and try again.');
+  const own = readOwn(user.employeeId, raw);
+  const art = await renderDesign(designSpecSchema.parse(await ownSpec(own)), await renderContext());
+  const colour = (await db.shirtColour.findFirst({ where: { id: colourId, active: true } })) ?? (await db.shirtColour.findFirstOrThrow({ where: { active: true }, orderBy: { sort: 'asc' } }));
+  const shot = async (side: 'front' | 'back') => {
+    const svg = colour.tone === 'DARK' ? (side === 'front' ? art.frontDark : art.backDark) : side === 'front' ? art.frontLight : art.backLight;
+    return `data:image/webp;base64,${(await (await composeMockup(Buffer.from(svg), side, colour.hex, 0.75)).webp({ quality: 80 }).toBuffer()).toString('base64')}`;
+  };
+  const [front, back] = await Promise.all([shot('front'), shot('back')]);
+  return { front, back, problems: art.issues.filter((i) => i.level === 'error').map((i) => i.message), notes: art.issues.filter((i) => i.level === 'warning' && /resolution|contrast/.test(i.code)).map((i) => i.message) };
+}
+
+/** Puts their own design next to the others, on offer at once. */
+export async function saveOwn(user: Employee, raw: Parameters<typeof readOwn>[1]) {
+  await openSet(db, user.employeeId, 'own');
+  const own = readOwn(user.employeeId, raw);
+  const frozen = await freeze(await ownSpec(own));
+  const problem = (frozen.issues as unknown as Issue[]).find((i) => i.level === 'error');
+  if (problem) throw new AppError(`This design cannot be printed yet: ${problem.message}`);
+  await offer(user, 'own', frozen, { photos: own.imageId ? [own.imageId] : [] }, 'Designed by the employee', 'Made a design of their own for their T-shirt');
+}
+
+/** Their own design as it is now, to change it. */
+export async function ownDraft(employeeId: string) {
+  const design = await db.design.findFirst({ where: { slot: OWN_SLOT, set: { employeeId }, approvedRevisionId: { not: null } }, include: { approvedRevision: true } });
+  if (!design?.approvedRevision) return null;
+  const spec = designSpecSchema.parse(design.approvedRevision.spec);
+  const imageId = spec.backArtwork?.onDarkId ?? null;
+  return {
+    style: (spec.layout in OWN_STYLES ? spec.layout : 'quote') as OwnDesign['style'], headline: spec.text.headline, support: spec.text.support,
+    imageId, token: imageId ? imageToken(employeeId, imageId) : null,
+  };
+}

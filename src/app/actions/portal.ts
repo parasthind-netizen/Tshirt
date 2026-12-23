@@ -3,7 +3,7 @@ import { editFeedback, submitFeedback } from '@/server/chains';
 import { AppError } from '@/server/errors';
 import { editNote, sendNote } from '@/server/notes';
 import { logReveal, submitSelection } from '@/server/orders';
-import { chooseWords, removeExtra, removePhoto, uploadPhoto } from '@/server/photos';
+import { chooseWords, previewOwn, removeExtra, removePhoto, saveOwn, uploadOwnImage, uploadPhoto } from '@/server/photos';
 import { asEmployee, str } from '@/server/session';
 
 /** The photo in a form, read only if it is small enough to be one. */
@@ -72,4 +72,26 @@ export async function printTeammateWords(authorId: string) {
 }
 export async function removeTeammateWords() {
   return asEmployee((user) => removeExtra({ id: user.id, name: user.name }, user.employeeId, 'employee', 'words'));
+}
+
+// ── A design of their own ──
+type OwnInput = { style: string; headline: string; support: string; imageId: string | null; token: string | null };
+const ownIn = (input: OwnInput) => ({ style: str(input?.style ?? ''), headline: str(input?.headline ?? ''), support: str(input?.support ?? ''), imageId: input?.imageId ? str(input.imageId) : null, token: input?.token ? str(input.token) : null });
+
+export async function uploadOwnDesignImage(form: FormData) {
+  return asEmployee(async (user) => {
+    const file = form instanceof FormData ? form.get('file') : null;
+    if (!(file instanceof File) || !file.size) throw new AppError('Choose an image to upload.');
+    if (file.size > 20 * 1024 * 1024) throw new AppError('Images can be at most 20 MB. Choose a smaller one.');
+    return uploadOwnImage(user, Buffer.from(await file.arrayBuffer()));
+  });
+}
+export async function previewOwnDesign(input: OwnInput, colourId: string) {
+  return asEmployee((user) => previewOwn(user, ownIn(input), str(colourId ?? '')));
+}
+export async function saveOwnDesign(input: OwnInput) {
+  return asEmployee((user) => saveOwn(user, ownIn(input)));
+}
+export async function removeOwnDesign() {
+  return asEmployee((user) => removeExtra({ id: user.id, name: user.name }, user.employeeId, 'employee', 'own'));
 }

@@ -1,5 +1,5 @@
 import { frontSpec, specFromTemplate } from '@/lib/design-defaults';
-import { LAYOUTS, PHOTO_SLOT, WORDS_SLOT, designName, designSpecSchema, isExtra, isTeammatePhoto, type DesignSpec, type Issue } from '@/lib/design-spec';
+import { LAYOUTS, OWN_SLOT, PHOTO_SLOT, WORDS_SLOT, designName, designSpecSchema, isExtra, isTeammatePhoto, type DesignSpec, type Issue } from '@/lib/design-spec';
 import { log, SYSTEM, type Actor } from './activity';
 import { renderDesign, type RenderContext } from './art/render';
 import type { Answer } from './chains';
@@ -286,8 +286,8 @@ export async function syncTeammateDesigns(recipientId: string) {
     let next = Math.max(PHOTO_SLOT, ...designs.filter((d) => isTeammatePhoto(d.slot)).map((d) => d.slot)) + 1;
     for (const [author, f] of frozen) {
       const existing = designs.find((x) => isTeammatePhoto(x.slot) && photoBy(x) === author);
-      // There is room for 94 photos per person, far more than a team sends.
-      if ((existing && photoIn(existing) === sent.get(author)!.photoId) || (!existing && next >= WORDS_SLOT)) continue;
+      // There is room for 93 photos per person, far more than a team sends.
+      if ((existing && photoIn(existing) === sent.get(author)!.photoId) || (!existing && next >= OWN_SLOT)) continue;
       const design = existing ?? (await tx.design.create({ data: { setId: set.id, slot: next++ } }));
       const revision = await addRevision(tx, design.id, f, SYSTEM, `Photo from ${sent.get(author)!.name}`);
       if (auto || set.status === 'DRAFT') await tx.design.update({ where: { id: design.id }, data: { approvedRevisionId: revision.id } });

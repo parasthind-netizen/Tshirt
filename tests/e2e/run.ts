@@ -961,6 +961,48 @@ try {
   const stored = await q(`SELECT a.key FROM "Asset" a WHERE a.kind = 'PHOTO'`);
   ok(stored.length === 1 && !fs.readFileSync(`.data/e2e-storage/${stored[0].key}`).includes('Test Phone'), 'the stored photo has no camera details');
 
+  // Devansh likes none of the designs and makes one of his own.
+  const k = people.kavya.page;
+  await k.goto('/portal/designs');
+  await k.getByRole('link', { name: /Make your own/ }).click();
+  await k.waitForURL('**/portal/designs/own');
+  await k.getByLabel('Main line').fill('Ship it Friday');
+  await k.getByLabel(/Smaller line/).fill('Calm, careful and always on time');
+  await k.getByRole('radio', { name: /^Stacked/ }).click();
+  const drawn = () => until('the picture of the design', async () => (await k.getByRole('button', { name: 'Use this design' }).isEnabled()) && (await k.getByAltText('The back of your design').count()) > 0, 30_000);
+  await drawn();
+  await k.waitForTimeout(600);
+  await shot(k, '22d-own-design');
+  const [image] = await Promise.all([k.waitForEvent('filechooser'), k.getByRole('button', { name: /Add an image/ }).click()]);
+  await image.setFiles({ name: 'team-day.jpg', mimeType: 'image/jpeg', buffer: snapshot });
+  await k.getByAltText('Your image').waitFor({ timeout: 30_000 });
+  await k.waitForTimeout(800);
+  await drawn();
+  await k.waitForTimeout(600);
+  await shot(k, '22e-own-design-image');
+  ok(!(await k.getByRole('radio', { name: /^Stacked/ }).count()) && (await k.getByText(/logo on the front and the print colours stay/).isVisible()), 'with an image the style gives way, and the logo and colours are fixed');
+  await k.getByRole('button', { name: 'Use this design' }).click();
+  await k.waitForURL('**/portal/designs?pick=98');
+  await k.getByRole('radio', { name: 'Your design' }).waitFor();
+  ok((await k.getByRole('radio', { name: 'Your design' }).getAttribute('aria-checked')) === 'true', 'their own design joins the others, already chosen');
+  await k.waitForTimeout(1500);
+  await shot(k, '22g-own-design-chosen');
+  // On a phone, the saved design opens again for changes.
+  const roomy = await person({ viewport: { width: 390, height: 844 }, storageState: await people.kavya.context.storageState() });
+  await roomy.page.goto('/portal/designs/own');
+  await roomy.page.getByAltText('The back of your design').waitFor({ timeout: 30_000 });
+  await roomy.page.waitForTimeout(800);
+  await shot(roomy.page, '22f-own-design-phone');
+  ok(await roomy.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'making a design fits a phone');
+  await roomy.context.close();
+  await k.getByLabel('Size', { exact: true }).selectOption({ label: 'M' });
+  if (await k.getByLabel('Shirt type').count()) await k.getByLabel('Shirt type').selectOption({ label: 'Round neck' });
+  await k.getByRole('button', { name: 'Review my T-shirt' }).click();
+  await k.getByRole('dialog').getByText('Your design', { exact: true }).waitFor();
+  await k.getByRole('button', { name: 'Submit for Printing' }).click();
+  await k.waitForURL('**/portal/reveal');
+  ok((await q('SELECT r."designSlot" FROM "OrderRevision" r JOIN "ShirtOrder" o ON o.id = r."orderId" JOIN "Employee" e ON e.id = o."employeeId" WHERE e.email = $1', [mail('kavya')]))[0].designSlot === 98, 'and goes to print like any other');
+
   console.log('\nDelete');
   await a.goto('/admin/employees');
   await a.getByLabel('Select everyone on this page').check();

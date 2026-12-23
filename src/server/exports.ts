@@ -3,7 +3,7 @@ import { createWriteStream, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { strToU8, Zip, ZipPassThrough } from 'fflate';
-import { isPhoto, WORDS_SLOT } from '@/lib/design-spec';
+import { isPhoto, OWN_SLOT, WORDS_SLOT } from '@/lib/design-spec';
 import type { Settings } from '@/lib/settings-schema';
 import { log, SYSTEM, type Actor } from './activity';
 import { composeMockup } from './art/mockup';
@@ -119,7 +119,7 @@ async function build(batchId: string) {
       for (const [svg, side, name] of [[front, 'front', files.frontMock], [back, 'back', files.backMock]] as const) {
         await add(name, await (await composeMockup(svg, side, r.colourHex, 1.5)).flatten({ background: '#eef2f6' }).jpeg({ quality: 88 }).toBuffer());
       }
-      rows.push([r.order.reference, r.number, replaces ?? '', `${isPhoto(art.design.slot) ? 'PHOTO' : art.design.slot === WORDS_SLOT ? 'WORDS' : `D${art.design.slot}`}-r${art.number}`, r.shirtType, r.colourName, r.colourHex, r.size, r.quantity, files.front, files.back, files.frontMock, files.backMock, sha256(frontPng), sha256(backPng)]);
+      rows.push([r.order.reference, r.number, replaces ?? '', `${isPhoto(art.design.slot) ? 'PHOTO' : art.design.slot === WORDS_SLOT ? 'WORDS' : art.design.slot === OWN_SLOT ? 'OWN' : `D${art.design.slot}`}-r${art.number}`, r.shirtType, r.colourName, r.colourHex, r.size, r.quantity, files.front, files.back, files.frontMock, files.backMock, sha256(frontPng), sha256(backPng)]);
     }
     await add('orders.csv', strToU8(toCsv(rows)));
     await add('README.txt', strToU8([

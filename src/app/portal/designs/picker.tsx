@@ -1,9 +1,9 @@
 'use client';
-import { Camera, Check, ImagePlus, LoaderCircle, PenLine, Quote, RefreshCw, Trash2 } from 'lucide-react';
+import { Camera, Check, ImagePlus, LoaderCircle, Paintbrush, PenLine, Quote, RefreshCw, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { printTeammateWords, removeShirtPhoto, removeTeammateWords, submitShirt, uploadShirtPhoto } from '@/app/actions/portal';
+import { printTeammateWords, removeOwnDesign, removeShirtPhoto, removeTeammateWords, submitShirt, uploadShirtPhoto } from '@/app/actions/portal';
 import { Avatar } from '@/components/portal/avatar';
 import type { SheetSize } from '@/components/shirt/model';
 import { ShirtSlot } from '@/components/shirt/stage-host';
@@ -11,7 +11,7 @@ import { Field } from '@/components/ui/bits';
 import { Dialog } from '@/components/ui/dialog';
 import { toast } from '@/components/ui/toast';
 import { useAction } from '@/components/ui/use-action';
-import { isExtra, PHOTO_SLOT, WORDS_SLOT } from '@/lib/design-spec';
+import { isExtra, OWN_SLOT, PHOTO_SLOT, WORDS_SLOT } from '@/lib/design-spec';
 
 type Option = { id: string; name: string };
 type Props = {
@@ -27,6 +27,9 @@ type Props = {
   /** Teammates whose words they may print as written, and whose words are printed now. */
   writers: { id: string; name: string; text: string }[];
   wordsBy: string | null;
+  /** Whether they may make a design of their own, and a design to show chosen, such as one they just made. */
+  own: boolean;
+  picked: number | null;
   current: { slot: number; revisionId: string; size: string; type: string; colourName: string; reference: string } | null;
 };
 const shot = (revision: string, side: 'front' | 'back', hex: string) => `/api/mockup/${revision}/${side}?colour=${hex.slice(1).toLowerCase()}`;
@@ -46,8 +49,8 @@ function Choice({ label, placeholder, list, value, onChange, hex }: { label: str
   );
 }
 
-export function Picker({ heading, designs, sizes, colours, types, defaults, canChange, photo, writers, wordsBy, current }: Props) {
-  const [slot, setSlot] = useState<number | null>([current?.slot, defaults.slot, designs.length === 1 ? designs[0].slot : null].find((x) => designs.some((d) => d.slot === x)) ?? null);
+export function Picker({ heading, designs, sizes, colours, types, defaults, canChange, photo, writers, wordsBy, own: canOwn, picked, current }: Props) {
+  const [slot, setSlot] = useState<number | null>([picked, current?.slot, defaults.slot, designs.length === 1 ? designs[0].slot : null].find((x) => designs.some((d) => d.slot === x)) ?? null);
   const [sizeId, setSize] = useState(initial(sizes, current?.size, null));
   const [colourId, setColour] = useState(initial(colours, current?.colourName, defaults.colourId));
   const [typeId, setType] = useState(initial(types, current?.type, defaults.typeId));
@@ -57,12 +60,14 @@ export function Picker({ heading, designs, sizes, colours, types, defaults, canC
   const { act, pending } = useAction();
   const photoAction = useAction();
   const [uploading, setUploading] = useState(false);
-  const [removing, setRemoving] = useState<'photo' | 'words' | null>(null);
+  const [removing, setRemoving] = useState<'photo' | 'words' | 'own' | null>(null);
   const [choosing, setChoosing] = useState(false);
   const [writer, setWriter] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const own = designs.find((d) => d.slot === PHOTO_SLOT);
   const printed = designs.find((d) => d.slot === WORDS_SLOT);
+  const made = designs.find((d) => d.slot === OWN_SLOT);
+  const making = canChange && canOwn;
   const canWords = canChange && writers.length > 0;
   const nameOf = (slot: number) => designs.find((d) => d.slot === slot)?.label ?? `Design ${slot}`;
   const colour = colours.find((c) => c.id === colourId);
@@ -97,7 +102,7 @@ export function Picker({ heading, designs, sizes, colours, types, defaults, canC
     }
   };
   const busy = uploading || photoAction.pending;
-  const tiles = designs.length + (photo && canChange && !own ? 1 : 0) + (canWords && !printed ? 1 : 0);
+  const tiles = designs.length + (photo && canChange && !own ? 1 : 0) + (canWords && !printed ? 1 : 0) + (making && !made ? 1 : 0);
   const chooseWriter = () => {
     setWriter(wordsBy && writers.some((w) => w.id === wordsBy) ? wordsBy : (writers[0]?.id ?? null));
     setChoosing(true);
@@ -154,6 +159,16 @@ export function Picker({ heading, designs, sizes, colours, types, defaults, canC
                   </span>
                   {chosen && <span className="absolute right-2 top-2 grid size-6 place-items-center rounded-full bg-accent text-bg sm:size-7"><Check className="size-4" strokeWidth={3} aria-hidden /></span>}
                 </button>
+                {d.slot === OWN_SLOT && making && (
+                  <span className="absolute left-2 top-2 flex gap-1.5">
+                    <Link href="/portal/designs/own" className="btn btn-quiet btn-sm btn-icon !size-8 !min-h-8 !rounded-full !bg-[color-mix(in_srgb,var(--bg)_70%,transparent)] backdrop-blur" aria-label="Change your design" title="Change your design">
+                      <PenLine className="size-4" aria-hidden />
+                    </Link>
+                    <button type="button" className="btn btn-quiet btn-sm btn-icon !size-8 !min-h-8 !rounded-full !bg-[color-mix(in_srgb,var(--bg)_70%,transparent)] backdrop-blur" aria-label="Remove your design" title="Remove" disabled={busy} onClick={() => setRemoving('own')}>
+                      <Trash2 className="size-4" aria-hidden />
+                    </button>
+                  </span>
+                )}
                 {d.slot === WORDS_SLOT && canWords && (
                   <span className="absolute left-2 top-2 flex gap-1.5">
                     <button type="button" className="btn btn-quiet btn-sm btn-icon !size-8 !min-h-8 !rounded-full !bg-[color-mix(in_srgb,var(--bg)_70%,transparent)] backdrop-blur" aria-label="Print someone else’s words" title="Choose another teammate" disabled={busy} onClick={chooseWriter}>
@@ -177,6 +192,16 @@ export function Picker({ heading, designs, sizes, colours, types, defaults, canC
               </div>
             );
           })}
+          {making && !made && (
+            <Link href="/portal/designs/own"
+              className="group relative grid min-h-36 w-full place-items-center rounded-[18px] border-2 border-dashed border-[color-mix(in_srgb,var(--accent)_45%,transparent)] bg-[var(--glass)] p-3 text-center transition-[border-color,background-color,transform] duration-200 hover:-translate-y-1 hover:border-accent hover:bg-[var(--glass-strong)]">
+              <span className="flex flex-col items-center gap-2">
+                <span className="grid size-12 place-items-center rounded-full bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] text-accent transition-transform duration-300 group-hover:scale-110 sm:size-14"><Paintbrush className="size-6" aria-hidden /></span>
+                <span className="text-[0.92rem] font-bold sm:text-base">Make your own</span>
+                <span className="hint !text-[0.8rem] leading-snug">Your own words and image</span>
+              </span>
+            </Link>
+          )}
           {canWords && !printed && (
             <button
               type="button" disabled={busy} onClick={chooseWriter}
@@ -246,19 +271,20 @@ export function Picker({ heading, designs, sizes, colours, types, defaults, canC
           </>
         )}
       </Dialog>
-      <Dialog open={!!removing} onClose={() => setRemoving(null)} title={removing === 'words' ? 'Remove the teammate’s words?' : 'Remove your photo?'} footer={
+      <Dialog open={!!removing} onClose={() => setRemoving(null)} title={removing === 'words' ? 'Remove the teammate’s words?' : removing === 'own' ? 'Remove your design?' : 'Remove your photo?'} footer={
         <>
           <button type="button" className="btn btn-quiet" onClick={() => setRemoving(null)}>Keep it</button>
           <button type="button" className="btn btn-danger" disabled={busy} onClick={async () => {
-            const words = removing === 'words';
-            if (await photoAction.act(() => (words ? removeTeammateWords() : removeShirtPhoto()), { success: words ? 'The words were taken off your choices.' : 'Your photo was removed.' })) {
+            const what = removing;
+            const call = what === 'words' ? removeTeammateWords : what === 'own' ? removeOwnDesign : removeShirtPhoto;
+            if (await photoAction.act(() => call(), { success: what === 'words' ? 'The words were taken off your choices.' : what === 'own' ? 'Your design was removed.' : 'Your photo was removed.' })) {
               setRemoving(null);
-              if (slot === (words ? WORDS_SLOT : PHOTO_SLOT)) setSlot(null);
+              if (slot === (what === 'words' ? WORDS_SLOT : what === 'own' ? OWN_SLOT : PHOTO_SLOT)) setSlot(null);
             }
           }}>{photoAction.pending ? 'Removing…' : 'Remove'}</button>
         </>
       }>
-        <p>{removing === 'words' ? 'The design with these words is taken off your choices. You can choose a teammate’s words again at any time before the order cutoff.' : 'The photo is deleted from the event site. You can upload another one at any time before the order cutoff.'}</p>
+        <p>{removing === 'words' ? 'The design with these words is taken off your choices. You can choose a teammate’s words again at any time before the order cutoff.' : removing === 'own' ? 'Your design is deleted from the event site. You can make another one at any time before the order cutoff.' : 'The photo is deleted from the event site. You can upload another one at any time before the order cutoff.'}</p>
       </Dialog>
 
       <Dialog open={choosing} onClose={() => setChoosing(false)} title="Print a teammate’s words" wide footer={

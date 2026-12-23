@@ -218,6 +218,10 @@ export function ChoiceForm({ saved, colours, types, orders }: { saved: Settings[
           <input type="checkbox" className="check mt-0.5" checked={form.words} disabled={!form.designOpen} onChange={(e) => setForm({ ...form, words: e.target.checked })} />
           <span>Employees can print a teammate’s words as written<span className="hint block">Where everyone picks teammates, they choose one teammate whose words are printed on the back, signed with that teammate’s first name.</span></span>
         </label>
+        <label className="flex items-start gap-3">
+          <input type="checkbox" className="check mt-0.5" checked={form.own} disabled={!form.designOpen} onChange={(e) => setForm({ ...form, own: e.target.checked })} />
+          <span>Employees can make their own design<span className="hint block">If no design suits them, they write their own words and may add an image for the back. The front logo and the print colours stay as set here.</span></span>
+        </label>
         {orders > 0 && <Notice tone="accent"><p>{orders} submitted {orders === 1 ? 'order keeps its' : 'orders keep their'} choices. New rules apply when someone submits or changes a shirt.</p></Notice>}
       </div>
       <button className="btn btn-primary mt-6" disabled={pending}>Save employee choices</button>

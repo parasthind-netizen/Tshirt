@@ -10,7 +10,7 @@ import { RemovePhoto } from '@/components/admin/remove-photo';
 import { Timeline } from '@/components/admin/timeline';
 import { Empty, PageHead, Pill } from '@/components/ui/bits';
 import { formatWhen } from '@/lib/dates';
-import { designName, PHOTO_SLOT } from '@/lib/design-spec';
+import { designName, isChosen, OWN_SLOT, PHOTO_SLOT } from '@/lib/design-spec';
 import { db } from '@/server/db';
 import { noteCounts, notesAmong } from '@/server/notes';
 import { revisionRef } from '@/server/exports';
@@ -115,11 +115,11 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
               const shown = (d.approvedRevision ?? d.currentRevision)!;
               return (
                 <li key={d.id} className={`glass p-4 ${now?.designSlot === d.slot ? '!border-accent' : ''}`}>
-                  <p className="flex items-center justify-between font-medium">{designName(d.slot)}{now?.designSlot === d.slot ? <Pill tone="ok">Chosen</Pill> : d.approvedRevisionId ? <Pill tone="accent">{d.slot === PHOTO_SLOT ? 'On offer' : 'Approved'}</Pill> : d.slot === PHOTO_SLOT ? <Pill tone="neutral">Removed</Pill> : <Pill tone="warn">Draft</Pill>}</p>
+                  <p className="flex items-center justify-between font-medium">{designName(d.slot)}{now?.designSlot === d.slot ? <Pill tone="ok">Chosen</Pill> : d.approvedRevisionId ? <Pill tone="accent">{isChosen(d.slot) ? 'On offer' : 'Approved'}</Pill> : isChosen(d.slot) ? <Pill tone="neutral">Removed</Pill> : <Pill tone="warn">Draft</Pill>}</p>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={shot(shown.id, 'back', firstColour?.hex ?? '#1b2a4a')} alt={`Back of ${designName(d.slot).toLowerCase()}`} width={1360} height={1200} className="shirt mt-2 w-full" loading="lazy" />
-                  <p className="hint">{d.slot < PHOTO_SLOT ? `Revision ${shown.number}` : d.slot > PHOTO_SLOT ? shown.note : d.approvedRevisionId ? 'Uploaded by them' : 'Removed. Kept only for an earlier version of their order.'}</p>
-                  {d.slot === PHOTO_SLOT && d.approvedRevisionId && <div className="mt-3"><RemovePhoto employeeId={id} name={e.fullName} /></div>}
+                  <p className="hint">{d.slot < PHOTO_SLOT ? `Revision ${shown.number}` : !d.approvedRevisionId && isChosen(d.slot) ? 'Removed. Kept only for an earlier version of their order.' : d.slot === PHOTO_SLOT ? 'Uploaded by them' : d.slot === OWN_SLOT ? 'Made by them' : shown.note}</p>
+                  {(d.slot === PHOTO_SLOT || d.slot === OWN_SLOT) && d.approvedRevisionId && <div className="mt-3"><RemovePhoto employeeId={id} name={e.fullName} kind={d.slot === OWN_SLOT ? 'own' : 'photo'} /></div>}
                 </li>
               );
             })}

@@ -70,7 +70,7 @@ export function excerpt(text: string, max: number) {
   return `${(cut.includes(' ') ? cut.slice(0, cut.lastIndexOf(' ')) : cut).replace(/[\s,;:–-]+$/, '')}…`;
 }
 
-const ROOM = { quote: [90, 110], stack: [60, 70], badge: [80, 40], artwork: [90, 110], letter: [600, 0] } as const;
+const ROOM = { quote: [90, 110], stack: [60, 70], badge: [80, 40], artwork: [90, 110], letter: [600, 0], poster: [60, 140] } as const;
 
 /** Turn an admin's default design into one person's design, using only the feedback that person received. */
 export function specFromTemplate(t: DesignTemplate, answers: { role: string; value: string }[], person: { firstName: string; team: string }, front: FrontTemplate, symbol: SymbolName | null = null): DesignSpec {

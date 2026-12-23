@@ -305,3 +305,37 @@ export function letter(text: Text, box: Box, c: Ink, face: FontName): Drawing {
   }
   return { body, height: y + 10, issues };
 }
+
+/** Text under a picture, centred: the main line large, a smaller line under it. Used where people make their own design. */
+export function caption(text: Text, box: Box, c: Ink, face: FontName): Drawing {
+  const issues: Issue[] = [];
+  let body = '';
+  let y = 0;
+  if (text.headline) {
+    const head = fit(face, text.headline.toUpperCase(), { w: box.w, h: Math.min(box.h * 0.7, 420) }, 210, 54, 1.08);
+    if (head.overflow) issues.push(overflow('main line'));
+    const cap = capHeight(face);
+    y += head.size * cap;
+    for (const line of head.lines) {
+      body += fill(c.ink, linePath({ font: face, text: line, size: head.size, x: box.w / 2, y, align: 'middle' }));
+      y += head.size * 1.08;
+    }
+    y -= head.size * 1.08;
+  }
+  if (text.support) {
+    const s = fit('text', text.support, { w: box.w * 0.9, h: 200 }, 56, 30, 1.2);
+    if (s.overflow) issues.push(overflow('smaller line'));
+    if (text.headline) {
+      y += 34;
+      body += `<rect x="${(box.w / 2 - 60).toFixed(1)}" y="${y.toFixed(1)}" width="120" height="10" fill="${c.accent}"/>`;
+      y += 10 + 36;
+    }
+    y += s.size * 0.72;
+    for (const line of s.lines) {
+      body += fill(c.ink, linePath({ font: 'text', text: line, size: s.size, x: box.w / 2, y, align: 'middle' }));
+      y += s.size * 1.2;
+    }
+    y -= s.size * 1.2;
+  }
+  return { body, height: y + 8, issues };
+}

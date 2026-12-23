@@ -4,7 +4,7 @@ import type { DesignSpec, Issue } from '@/lib/design-spec';
 import type { Settings } from '@/lib/settings-schema';
 import { readAsset } from '../storage';
 import { capHeight, linePath, measure, missingCharacters } from './fonts';
-import { badge, letter, quote, stack } from './layouts';
+import { badge, caption, letter, quote, stack } from './layouts';
 
 export type Tone = 'DARK' | 'LIGHT';
 export type ColourOption = { name: string; hex: string; tone: Tone };
@@ -169,6 +169,30 @@ export async function renderDesign(spec: DesignSpec, ctx: RenderContext): Promis
       contentH = img.height * k;
       add(imageIssues(img, (contentW * scale) / UNIT, 'back artwork'));
       body = picture(img, 0, 0, contentW, contentH);
+    } else if (spec.layout === 'poster') {
+      // A picture with the words under it, both centred. Without words the picture may fill the whole area.
+      const pair = spec.backArtwork;
+      const img = await loadImage(pair && (tone === 'DARK' ? (pair.onDarkId ?? pair.onLightId) : (pair.onLightId ?? pair.onDarkId)));
+      if (!img) {
+        add([{ level: 'error', code: 'no-artwork', message: 'Add an image, or choose a design with text only.' }]);
+        return sheet(print.backWidthIn, print.backHeightIn, '');
+      }
+      const colours = spec.colours[tone === 'DARK' ? 'onDark' : 'onLight'];
+      const words = !!(spec.text.headline || spec.text.support);
+      const k = Math.min(safe.w / img.width, (safe.h * (words ? 0.6 : 1)) / img.height);
+      const [iw, ih] = [img.width * k, img.height * k];
+      add(imageIssues(img, iw / UNIT, 'image'));
+      body = picture(img, (safe.w - iw) / 2, 0, iw, ih);
+      contentH = ih;
+      if (words) {
+        const text = caption(spec.text, { w: safe.w, h: safe.h - ih - 70 }, colours, spec.font);
+        add(text.issues);
+        body += `<g transform="translate(0 ${(ih + 70).toFixed(1)})">${text.body}</g>`;
+        contentH = ih + 70 + text.height;
+        for (const shirt of ctx.colours.filter((c) => c.tone === tone)) {
+          if (contrast(colours.ink, shirt.hex) < 1.8) add([{ level: 'warning', code: 'contrast', message: `The main print colour is hard to see on ${shirt.name}.` }]);
+        }
+      }
     } else {
       if (!spec.text.headline) add([{ level: 'error', code: 'empty', message: 'Add a headline.' }]);
       const colours = spec.colours[tone === 'DARK' ? 'onDark' : 'onLight'];

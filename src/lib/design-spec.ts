@@ -6,12 +6,12 @@ const hex = z.string().regex(HEX, 'Use a 6-digit hex colour');
 const pair = z.object({ ink: hex, accent: hex });
 const assetPair = z.object({ onDarkId: z.string().nullable(), onLightId: z.string().nullable() });
 
-export const LAYOUTS = { quote: 'Bold quote', stack: 'Typography stack', badge: 'Badge', artwork: 'Uploaded artwork', letter: 'A teammate’s words' } as const;
+export const LAYOUTS = { quote: 'Bold quote', stack: 'Typography stack', badge: 'Badge', artwork: 'Uploaded artwork', letter: 'A teammate’s words', poster: 'Image with text' } as const;
 export type Layout = keyof typeof LAYOUTS;
 export const FONTS = { display: 'Bold poster', label: 'Condensed', serif: 'Classic serif', serifItalic: 'Italic serif' } as const;
 
 export const designSpecSchema = z.object({
-  layout: z.enum(['quote', 'stack', 'badge', 'artwork', 'letter']),
+  layout: z.enum(['quote', 'stack', 'badge', 'artwork', 'letter', 'poster']),
   font: z.enum(['display', 'label', 'serif', 'serifItalic']).default('display'),
   // Printed together with the words of the built-in layouts.
   symbol: z.enum(SYMBOL_NAMES).nullable().default(null),
@@ -43,18 +43,22 @@ export type DesignSpec = z.infer<typeof designSpecSchema>;
 export type Issue = { level: 'error' | 'warning'; code: string; message: string };
 
 /**
- * Designs 1 to 3 are made from feedback. Design 4 holds a photo the employee uploaded for the back, designs 5 to 98 each
- * hold a photo that a teammate sent with their feedback, and design 99 a teammate's words as they wrote them.
+ * Designs 1 to 3 are made from feedback. Design 4 holds a photo the employee uploaded for the back, designs 5 to 97 each
+ * hold a photo that a teammate sent with their feedback, design 98 one the employee made themselves with their own text
+ * and image, and design 99 a teammate's words as they wrote them.
  */
 export const PHOTO_SLOT = 4;
+export const OWN_SLOT = 98;
 export const WORDS_SLOT = 99;
 /** Anything beyond the three designs made from feedback. */
 export const isExtra = (slot: number) => slot > 3;
-export const isPhoto = (slot: number) => slot >= PHOTO_SLOT && slot < WORDS_SLOT;
-export const isTeammatePhoto = (slot: number) => slot > PHOTO_SLOT && slot < WORDS_SLOT;
-export const designName = (slot: number) => (slot === PHOTO_SLOT ? 'Own photo' : slot === WORDS_SLOT ? 'A teammate’s words' : slot > PHOTO_SLOT ? 'Photo from a teammate' : `Design ${slot}`);
+export const isPhoto = (slot: number) => slot >= PHOTO_SLOT && slot < OWN_SLOT;
+export const isTeammatePhoto = (slot: number) => slot > PHOTO_SLOT && slot < OWN_SLOT;
+/** What the employee added themselves: their own photo, their own design, or the teammate whose words they print. */
+export const isChosen = (slot: number) => slot === PHOTO_SLOT || slot === OWN_SLOT || slot === WORDS_SLOT;
+export const designName = (slot: number) => (slot === PHOTO_SLOT ? 'Own photo' : slot === OWN_SLOT ? 'Own design' : slot === WORDS_SLOT ? 'A teammate’s words' : slot > PHOTO_SLOT ? 'Photo from a teammate' : `Design ${slot}`);
 /** The same, as the employee reads it about their own shirt. */
-export const shirtName = (slot: number) => (slot === PHOTO_SLOT ? 'Your photo' : slot === WORDS_SLOT ? 'A teammate’s words' : slot > PHOTO_SLOT ? 'Photo from a teammate' : `Design ${slot}`);
+export const shirtName = (slot: number) => (slot === PHOTO_SLOT ? 'Your photo' : slot === OWN_SLOT ? 'Your design' : slot === WORDS_SLOT ? 'A teammate’s words' : slot > PHOTO_SLOT ? 'Photo from a teammate' : `Design ${slot}`);
 
 export const DEFAULT_COLOURS: DesignSpec['colours'] = {
   onDark: { ink: '#f4f8ff', accent: '#a9dcff' },
